@@ -5,18 +5,20 @@ package.domain = id.arinex
 
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,mp3,json
-# Tegaskan bahwa file alarm ini harus ikut dalam source aplikasi.
-source.include_patterns = notifikasi.mp3
+source.include_patterns = notifikasi.mp3,services/timer_service.py
 source.exclude_dirs = .git,.github,.buildozer,bin,__pycache__
 
-# Versi kecil agar versionCode Android tidak melebihi batas 2,1 miliar
+# Pertahankan versi aplikasi yang sudah digunakan
 version = 1.0.0
-android.numeric_version = 1
+android.numeric_version = 2
 
 requirements = python3,kivy==2.3.0,pyjnius,android
 
-# Kunci python-for-android ke rilis stabil (Python 3.11) agar compile Kivy tidak error
+# Pertahankan rilis python-for-android yang sudah dipilih
 p4a.branch = v2024.01.21
+
+# WAJIB: daftarkan service agar class ServiceTimerbackground dibuat ke APK
+services = timerbackground:services/timer_service.py:foreground:sticky
 
 orientation = portrait
 fullscreen = 0
@@ -24,7 +26,8 @@ fullscreen = 0
 icon.filename = %(source.dir)s/logo-192.png
 presplash.filename = %(source.dir)s/logo-192.png
 
-android.permissions = INTERNET,WAKE_LOCK
+# Izin Foreground Service, Wake Lock, dan permission notifikasi Android 13+
+android.permissions = INTERNET,WAKE_LOCK,FOREGROUND_SERVICE,POST_NOTIFICATIONS
 android.api = 33
 android.minapi = 21
 android.ndk = 25b
