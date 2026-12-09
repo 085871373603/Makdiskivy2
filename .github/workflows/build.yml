@@ -61,7 +61,25 @@ jobs:
           test -x "$SDK_ROOT/build-tools/36.0.0/aidl"
 
       - name: Build APK
-        run: buildozer -v android debug
+        shell: bash
+        run: buildozer android debug 2>&1 | tee build.log
+
+      - name: Ringkasan error (hanya jika gagal)
+        if: failure()
+        shell: bash
+        run: |
+          echo "===== BARIS ERROR ====="
+          grep -nE "Error|error:|FAILED|Traceback|Exception|No such file|fatal|not found" build.log | grep -v "won't be automatically" | tail -n 40 || true
+          echo "===== 60 BARIS TERAKHIR ====="
+          grep -v "won't be automatically" build.log | tail -n 60
+
+      - name: Upload log build
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
