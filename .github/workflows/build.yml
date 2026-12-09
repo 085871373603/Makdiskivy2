@@ -9,6 +9,8 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     timeout-minutes: 120
+    env:
+      SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -45,6 +47,18 @@ jobs:
           key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
             buildozer-${{ runner.os }}-
+
+      # Buildozer memilih build-tools terbaru (38.0.0rc1) yang tidak bisa dipasang.
+      # Langkah ini mengunduh SDK lalu memasang build-tools stabil secara manual.
+      - name: Prepare Android SDK (build-tools stabil)
+        run: |
+          buildozer -v android debug || true
+          SDKM="$SDK_ROOT/tools/bin/sdkmanager"
+          test -x "$SDKM"
+          yes | "$SDKM" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          "$SDKM" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;36.0.0"
+          ls "$SDK_ROOT/build-tools"
+          test -x "$SDK_ROOT/build-tools/36.0.0/aidl"
 
       - name: Build APK
         run: buildozer -v android debug
