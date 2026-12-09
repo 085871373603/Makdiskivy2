@@ -49,14 +49,16 @@ jobs:
             buildozer-${{ runner.os }}-
 
       # Buildozer memilih build-tools terbaru (38.0.0rc1) yang tidak bisa dipasang.
-      # Langkah ini mengunduh SDK lalu memasang build-tools stabil secara manual.
+      # Langkah ini mengunduh SDK lalu memasang build-tools stabil secara manual
+      # (termasuk versi yang biasa diminta Gradle: 30.0.3, 33.0.1, 34.0.0).
       - name: Prepare Android SDK (build-tools stabil)
         run: |
           buildozer -v android debug || true
           SDKM="$SDK_ROOT/tools/bin/sdkmanager"
           test -x "$SDKM"
           yes | "$SDKM" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
-          "$SDKM" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;36.0.0"
+          "$SDKM" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" \
+            "build-tools;30.0.3" "build-tools;33.0.1" "build-tools;34.0.0" "build-tools;36.0.0"
           ls "$SDK_ROOT/build-tools"
           test -x "$SDK_ROOT/build-tools/36.0.0/aidl"
 
@@ -68,10 +70,17 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          echo "===== BARIS ERROR ====="
-          grep -nE "Error|error:|FAILED|Traceback|Exception|No such file|fatal|not found" build.log | grep -v "won't be automatically" | tail -n 40 || true
-          echo "===== 60 BARIS TERAKHIR ====="
-          grep -v "won't be automatically" build.log | tail -n 60
+          grep -v "won't be automatically" build.log > clean.log || true
+          echo "===== PENYEBAB GRADLE (What went wrong) ====="
+          grep -n -B3 -A20 "What went wrong" clean.log | head -n 70 || true
+          echo "===== 40 BARIS SEBELUM 'BUILD FAILED' ====="
+          M=$(grep -n "BUILD FAILED" clean.log | head -n 1 | cut -d: -f1 || true)
+          if [ -n "$M" ]; then
+            S=$((M-40)); [ "$S" -lt 1 ] && S=1
+            sed -n "${S},${M}p" clean.log
+          else
+            tail -n 60 clean.log
+          fi
 
       - name: Upload log build
         if: always()
