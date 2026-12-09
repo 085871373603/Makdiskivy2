@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """TIMER MAXDIS Android foreground service.
 
-Memantau timer lewat file kontrol bersama, mempertahankan notifikasi foreground,
-dan memutar notifikasi.mp3 tanpa bergantung pada proses UI Kivy.
+Memonitor file kontrol dari aplikasi Kivy, memperbarui notifikasi persisten,
+menjaga CPU aktif hanya ketika timer/alarm berjalan, dan memutar notifikasi.mp3
+secara berulang tanpa bergantung pada proses UI Kivy.
 """
 
 import json
@@ -15,7 +16,7 @@ from jnius import autoclass
 
 POLL_SECONDS = 0.25
 ALARM_GAP_SECONDS = 5.0
-NOTIFICATION_ID = 1  # ID tunggal service foreground python-for-android ini.
+NOTIFICATION_ID = 1
 CHANNEL_ID = "timer_maxdis_foreground"
 
 
@@ -34,7 +35,6 @@ def mmss(milliseconds):
 
 
 def build_notification(service, text):
-    """Buat notifikasi LOW yang terlihat di notification drawer."""
     BuildVersion = autoclass("android.os.Build$VERSION")
     sdk = int(BuildVersion.SDK_INT)
 
@@ -56,7 +56,7 @@ def build_notification(service, text):
             "TIMER MAXDIS",
             NotificationManager.IMPORTANCE_LOW,
         )
-        channel.setDescription("Status timer TIMER MAXDIS yang sedang berjalan")
+        channel.setDescription("Status TIMER MAXDIS saat timer atau sesi aktif")
         manager.createNotificationChannel(channel)
         builder = NotificationBuilder(context, CHANNEL_ID)
     else:
@@ -70,6 +70,7 @@ def build_notification(service, text):
         flags |= PendingIntent.FLAG_IMMUTABLE
     pending = PendingIntent.getActivity(context, 0, intent, flags)
 
+    # Gunakan ikon aplikasi sebagai small icon notifikasi.
     icon_id = int(context.getApplicationInfo().icon)
     builder.setSmallIcon(icon_id)
     builder.setContentTitle("TIMER MAXDIS")
@@ -78,10 +79,9 @@ def build_notification(service, text):
     builder.setOngoing(True)
     builder.setOnlyAlertOnce(True)
     builder.setCategory(Notification.CATEGORY_SERVICE)
-    notification = builder.build()
 
-    # Gunakan ID foreground service yang sama agar notifikasi awal p4a diganti,
-    # bukan membuat notifikasi kedua.
+    notification = builder.build()
+    # ID 1 sama dengan ID default PythonService p4a.
     service.startForeground(NOTIFICATION_ID, notification)
     manager.notify(NOTIFICATION_ID, notification)
 
@@ -105,7 +105,6 @@ def release_player(player):
 
 
 def play_clip(alarm_path):
-    """Putar satu kali klip MP3. Pengulangan diatur oleh loop service."""
     if not alarm_path or not os.path.isfile(alarm_path):
         raise FileNotFoundError("File notifikasi.mp3 tidak ditemukan: %s" % alarm_path)
 
@@ -153,6 +152,20 @@ def run_service():
     )
     wake_lock.setReferenceCounted(False)
 
+    def acquire_wake_lock():
+        try:
+            if not wake_lock.isHeld():
+                wake_lock.acquire()
+        except Exception:
+            traceback.print_exc()
+
+    def release_wake_lock():
+        try:
+            if wake_lock.isHeld():
+                wake_lock.release()
+        except Exception:
+            traceback.print_exc()
+
     player = None
     next_alarm_at = 0.0
     alarm_active = False
@@ -160,14 +173,11 @@ def run_service():
     active_signature = None
 
     try:
-        if not wake_lock.isHeld():
-            wake_lock.acquire()
-
         while True:
             control = read_json(control_path)
             mode = str(control.get("mode", "stop")).lower()
 
-            if mode in ("stop", "idle", ""):
+            if mode in ("stop", "", "shutdown"):
                 break
 
             index = control.get("index", "?")
@@ -177,16 +187,26 @@ def run_service():
             except (TypeError, ValueError, OverflowError):
                 end_ms = 0
 
-            # Perubahan index/end berarti lorong baru dimulai.
-            signature = (str(index), end_ms)
+            signature = (mode, str(index), end_ms)
             if signature != active_signature:
+                # Ketika status berubah, lepaskan audio lama sebelum memproses status baru.
                 release_player(player)
                 player = None
                 alarm_active = False
                 next_alarm_at = 0.0
                 active_signature = signature
 
-            if mode == "timer" and end_ms > 0:
+            if mode == "standby":
+                # Service dipertahankan antar-lorong untuk menghindari race stop/start.
+                # CPU tidak dikunci saat pengguna sedang mengisi QTY berikutnya.
+                release_player(player)
+                player = None
+                alarm_active = False
+                release_wake_lock()
+                notification_text = "Menunggu QTY lorong berikutnya"
+
+            elif mode == "timer" and end_ms > 0:
+                acquire_wake_lock()
                 remaining = end_ms - int(time.time() * 1000)
                 if remaining > 0:
                     alarm_active = False
@@ -201,13 +221,16 @@ def run_service():
                     notification_text = "%s | WAKTU HABIS - Alarm aktif" % control.get(
                         "label", "Timer"
                     )
+
             elif mode == "alarm":
+                acquire_wake_lock()
                 if not alarm_active:
                     alarm_active = True
                     next_alarm_at = time.monotonic()
                 notification_text = "%s | WAKTU HABIS - Alarm aktif" % control.get(
                     "label", "Timer"
                 )
+
             else:
                 # Data kontrol tidak valid. Hentikan service dengan aman.
                 break
@@ -246,11 +269,7 @@ def run_service():
         traceback.print_exc()
     finally:
         release_player(player)
-        try:
-            if wake_lock.isHeld():
-                wake_lock.release()
-        except Exception:
-            pass
+        release_wake_lock()
         try:
             service.stopForeground(True)
         except Exception:
