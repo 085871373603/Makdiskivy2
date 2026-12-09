@@ -403,7 +403,7 @@ class Ring(FloatLayout):
             self._ei = Ellipse()
         self.time_lbl = Label(text="00:00", font_size=sp(50), bold=True, color=hx("#222222"),
                               size_hint=(1, None), height=dp(70), pos_hint={"center_x": 0.5, "center_y": 0.56})
-        self.cap_lbl = Label(text="WAKTU TERSISA", font_size=sp(11), bold=True, color=hx("#9ca3af"),
+        self.cap_lbl = Label(text="SISA WAKTOS", font_size=sp(11), bold=True, color=hx("#9ca3af"),
                              size_hint=(1, None), height=dp(20), pos_hint={"center_x": 0.5, "center_y": 0.33})
         self.add_widget(self.time_lbl)
         self.add_widget(self.cap_lbl)
@@ -513,8 +513,8 @@ class MaxdisRoot(BoxLayout):
         self.btn_menu = RBtn(text="MENU", size_hint=(None, 1), width=dp(64), fill=[1, 1, 1, 1],
                              color=hx("#555555"), font_size=sp(14))
         self.btn_menu.bind(on_release=self.on_menu)
-        title = Lbl(text="TIMER MAXDIS", bold=True, font_size=sp(20))
-        self.btn_timer = RBtn(text="TIMER", size_hint=(None, 1), width=dp(74), fill=hx("#e51b23"),
+        title = Lbl(text="TIMER", bold=True, font_size=sp(20))
+        self.btn_timer = RBtn(text="SET", size_hint=(None, 1), width=dp(74), fill=hx("#e51b23"),
                               color=(1, 1, 1, 1), font_size=sp(13), radius=dp(5))
         self.btn_timer.bind(on_release=self.on_timer_header)
         header.add_widget(self.btn_menu)
@@ -534,8 +534,8 @@ class MaxdisRoot(BoxLayout):
         wl = WrapLabel(
             markup=True, halign="center", font_size=sp(13),
             text=("[b]Isi Qty lalu tekan ENTER untuk mulai.[/b]\n"
-                  "[color=ff0000][b]PERINGATAN: MENUTUP APLIKASI SAAT TIMER BERJALAN AKAN "
-                  "MERESET LORONG YANG SEDANG DIKERJAKAN.[/b][/color]"))
+                  "[color=ff0000][b] color=ff0000][b]MENUTUP APLIKASI SAAT TIMER BERJALAN MUNGKIN AKAN "
+                  "MERESET LORONG YANG SEDANG DIKERJAKAN.[/b[/b][/color]"))
         info.add_widget(wl)
         wl.bind(height=lambda inst, h: setattr(info, "height", h + dp(28)))
         content.add_widget(info)
@@ -971,8 +971,8 @@ class MaxdisRoot(BoxLayout):
             return
         qty = to_int(inp.text.strip()) if inp.text.strip() else None
         if qty is None or not valid_qty(qty):
-            self.alert("Peringatan", "Masukkan Qty berupa bilangan bulat positif. Angka desimal, "
-                                     "nol, dan nilai terlalu besar tidak diperbolehkan.")
+            self.alert("if self.content[self.cur]:return.add_widget(message)Peringatan", "Masukkan Qty berupa bilangan bulat positif. Angka desimal, "
+                                     "nol, dan nilai terlalu besar tidak diperbolehkan.[]")
             return
         if self.completed[self.cur]:
             return
@@ -1090,7 +1090,7 @@ class MaxdisRoot(BoxLayout):
         self.release_sound()
         snd = SoundLoader.load(ALARM_PATH)
         if snd is None:
-            self.msg_lbl.text = "WAKTU HABIS. Periksa file notifikasi.mp3."
+            self.msg_lbl.text = "WAKTU HABIS SoundLoader.load(notifikasi.mp3) snd is None"
             self.stop_alarm()
             return
         snd.loop = False
@@ -1204,8 +1204,8 @@ class MaxdisRoot(BoxLayout):
             return 0.0, "good", "DATA WAKTU BELUM CUKUP"
         pct = gap / actual * 100.0
         if pct > 10:
-            return pct, "slow", "LAMBAT"
-        return pct, "good", "TEPAT WAKTU"
+            return pct, "slow", "LAMBAT&"
+        return pct, "good", "MANTAP"
 
     def show_result_popup(self):
         records = self.ordered_records()
