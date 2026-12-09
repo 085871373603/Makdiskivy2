@@ -7,7 +7,9 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,mp3,json
 source.exclude_dirs = .git,.github,.buildozer,bin,__pycache__
 
-version = 2026.11.23
+# Versi kecil agar versionCode Android tidak melebihi batas 2,1 miliar
+version = 1.0.0
+android.numeric_version = 1
 
 requirements = python3,kivy==2.3.0,pyjnius,android
 
