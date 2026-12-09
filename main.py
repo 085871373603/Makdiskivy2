@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-"""TIMER MAXDIS - port Kivy dari versi HTML (2026.11.23.1)."""
+"""TIMER MAXDIS - Kivy + Android Foreground Service.
+
+Versi dasar UI/alur enam lorong dipertahankan. Pada Android, timer, alarm,
+notifikasi persisten, dan wake lock dijalankan oleh services/timer_service.py.
+"""
 import json
 import math
 import os
@@ -31,8 +35,14 @@ Window.softinput_mode = "below_target"
 
 APP_VERSION = "2026.11.23.1"
 MENU_URL = "https://apktoko.arinex.my.id/menu.html"
-LORONG = [("L01", "LORONG 1"), ("L02", "LORONG 2"), ("L03", "LORONG 3"),
-          ("L04", "LORONG 4"), ("L05", "LORONG 5"), ("L06", "LORONG 6")]
+LORONG = [
+    ("L01", "LORONG 1"),
+    ("L02", "LORONG 2"),
+    ("L03", "LORONG 3"),
+    ("L04", "LORONG 4"),
+    ("L05", "LORONG 5"),
+    ("L06", "LORONG 6"),
+]
 N = len(LORONG)
 ALARM_GAP_S = 5
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -40,7 +50,9 @@ ALARM_PATH = os.path.join(BASE_DIR, "notifikasi.mp3")
 OVERLAY = (0.06, 0.09, 0.16, 0.72)
 
 # ---------------------------------------------------------------
-# Layar tetap menyala (pengganti Wake Lock) - hanya di Android
+# Layar tetap menyala hanya saat UI aktif (Android).
+# Wake lock yang menjaga CPU saat aplikasi di latar belakang dikelola
+# oleh services/timer_service.py.
 # ---------------------------------------------------------------
 _android_keep_on = None
 if platform == "android":
@@ -58,9 +70,9 @@ if platform == "android":
                     window.addFlags(params.FLAG_KEEP_SCREEN_ON)
                 else:
                     window.clearFlags(params.FLAG_KEEP_SCREEN_ON)
-            except Exception as exc:  # noqa
+            except Exception as exc:  # noqa: BLE001
                 print("Keep screen on:", exc)
-    except Exception as exc:  # noqa
+    except Exception as exc:  # noqa: BLE001
         print("Android helper tidak tersedia:", exc)
         _android_keep_on = None
 
@@ -76,25 +88,25 @@ def to_float(value):
     try:
         if isinstance(value, bool) or value is None:
             return None
-        f = float(value)
-        return f if math.isfinite(f) else None
+        number = float(value)
+        return number if math.isfinite(number) else None
     except (TypeError, ValueError):
         return None
 
 
 def to_int(value):
-    f = to_float(value)
-    if f is None or f != int(f):
+    number = to_float(value)
+    if number is None or number != int(number):
         return None
-    return int(f)
+    return int(number)
 
 
 def format_duration(total):
     total = max(0, int((to_float(total) or 0) + 0.5))
-    h, m, s = total // 3600, (total % 3600) // 60, total % 60
-    if h > 0:
-        return "%02d:%02d:%02d" % (h, m, s)
-    return "%02d:%02d" % (m, s)
+    hours, minutes, seconds = total // 3600, (total % 3600) // 60, total % 60
+    if hours > 0:
+        return "%02d:%02d:%02d" % (hours, minutes, seconds)
+    return "%02d:%02d" % (minutes, seconds)
 
 
 def format_datetime(ts):
@@ -129,17 +141,19 @@ class Store(object):
                 loaded = json.load(fh)
             if isinstance(loaded, dict):
                 self.data = loaded
-        except Exception:
+        except Exception:  # noqa: BLE001
             self.data = {}
 
     def _save(self):
         try:
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            folder = os.path.dirname(self.path)
+            if folder:
+                os.makedirs(folder, exist_ok=True)
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(self.data, fh)
             os.replace(tmp, self.path)
-        except Exception as exc:  # noqa
+        except Exception as exc:  # noqa: BLE001
             print("Gagal menyimpan:", exc)
 
     def get(self, key, default=None):
@@ -167,7 +181,7 @@ class Lbl(Label):
         self.bind(size=self._sync)
         self._sync()
 
-    def _sync(self, *a):
+    def _sync(self, *args):
         self.text_size = self.size
 
 
@@ -179,10 +193,10 @@ class WrapLabel(Label):
         super().__init__(**kw)
         self.bind(width=self._w, texture_size=self._h)
 
-    def _w(self, *a):
+    def _w(self, *args):
         self.text_size = (self.width, None)
 
-    def _h(self, *a):
+    def _h(self, *args):
         self.height = self.texture_size[1]
 
 
@@ -205,25 +219,27 @@ class Box(BoxLayout):
             self._bd = Line(rounded_rectangle=(0, 0, 10, 10, 1), width=1)
             self._dvc = Color(rgba=self.divider)
             self._dv = Line(points=[0, 0, 0, 0], width=1)
-        self.bind(pos=self._u, size=self._u, bg=self._u, radius=self._u,
-                  border_c=self._u, bar=self._u, divider=self._u)
+        self.bind(
+            pos=self._u, size=self._u, bg=self._u, radius=self._u,
+            border_c=self._u, bar=self._u, divider=self._u,
+        )
         self._u()
 
-    def _u(self, *a):
+    def _u(self, *args):
         x, y = self.pos
-        w, h = self.size
-        r = max(0, self.radius)
+        width, height = self.size
+        radius = max(0, self.radius)
         self._bc.rgba = self.bg
         self._br.pos = self.pos
         self._br.size = self.size
-        self._br.radius = [r]
+        self._br.radius = [radius]
         self._barc.rgba = self.bar
         self._bar.pos = (x, y)
-        self._bar.size = (dp(4), h)
+        self._bar.size = (dp(4), height)
         self._bdc.rgba = self.border_c
-        self._bd.rounded_rectangle = (x, y, max(w, 2), max(h, 2), max(r, 1))
+        self._bd.rounded_rectangle = (x, y, max(width, 2), max(height, 2), max(radius, 1))
         self._dvc.rgba = self.divider
-        self._dv.points = [x, y, x + w, y]
+        self._dv.points = [x, y, x + width, y]
 
 
 class RBtn(Button):
@@ -242,11 +258,11 @@ class RBtn(Button):
         self.bind(pos=self._u, size=self._u, fill=self._u, radius=self._u, state=self._u)
         self._u()
 
-    def _u(self, *a):
-        f = list(self.fill)
+    def _u(self, *args):
+        fill = list(self.fill)
         if self.state == "down":
-            f = [f[0] * 0.85, f[1] * 0.85, f[2] * 0.85, f[3]]
-        self._c.rgba = f
+            fill = [fill[0] * 0.85, fill[1] * 0.85, fill[2] * 0.85, fill[3]]
+        self._c.rgba = fill
         self._r.pos = self.pos
         self._r.size = self.size
         self._r.radius = [self.radius]
@@ -262,7 +278,7 @@ class Dot(Widget):
             self._e = Ellipse(pos=self.pos, size=self.size)
         self.bind(pos=self._u, size=self._u)
 
-    def _u(self, *a):
+    def _u(self, *args):
         self._e.pos = self.pos
         self._e.size = self.size
 
@@ -272,21 +288,24 @@ class StatusIcon(Widget):
         kw.setdefault("size_hint", (None, None))
         kw.setdefault("size", (dp(24), dp(24)))
         super().__init__(**kw)
-        self.done = done
         with self.canvas:
-            self._c = Color(*(hx("#4caf50") if done else hx("#eeeeee")))
+            Color(*(hx("#4caf50") if done else hx("#eeeeee")))
             self._e = Ellipse(pos=self.pos, size=self.size)
-            self._lc = Color(1, 1, 1, 1 if done else 0)
+            Color(1, 1, 1, 1 if done else 0)
             self._l = Line(points=[0, 0, 0, 0, 0, 0], width=dp(1.8), cap="round", joint="round")
         self.bind(pos=self._u, size=self._u)
         self._u()
 
-    def _u(self, *a):
+    def _u(self, *args):
         x, y = self.pos
-        w, h = self.size
+        width, height = self.size
         self._e.pos = self.pos
         self._e.size = self.size
-        self._l.points = [x + w * 0.27, y + h * 0.52, x + w * 0.43, y + h * 0.34, x + w * 0.74, y + h * 0.68]
+        self._l.points = [
+            x + width * 0.27, y + height * 0.52,
+            x + width * 0.43, y + height * 0.34,
+            x + width * 0.74, y + height * 0.68,
+        ]
 
 
 class StepCircle(Label):
@@ -320,7 +339,7 @@ class StepCircle(Label):
             self._rc.a = 0
         self._u()
 
-    def _u(self, *a):
+    def _u(self, *args):
         ring = dp(4)
         self._re.pos = (self.x - ring, self.y - ring)
         self._re.size = (self.width + 2 * ring, self.height + 2 * ring)
@@ -350,29 +369,34 @@ class StepItem(BoxLayout):
 
 class Stepper(BoxLayout):
     def __init__(self, **kw):
-        super().__init__(orientation="horizontal", size_hint_y=None, height=dp(86),
-                         padding=[dp(40), dp(20), dp(40), 0], **kw)
+        super().__init__(
+            orientation="horizontal", size_hint_y=None, height=dp(86),
+            padding=[dp(40), dp(20), dp(40), 0], **kw
+        )
         with self.canvas.before:
             Color(1, 1, 1, 1)
             self._bg = Rectangle(pos=self.pos, size=self.size)
             Color(*hx("#e0e0e0"))
             self._ln = Line(points=[0, 0, 0, 0], width=dp(1.5))
         self.items = [StepItem(1, "Input"), StepItem(2, "Proses"), StepItem(3, "Selesai")]
-        for it in self.items:
-            self.add_widget(it)
+        for item in self.items:
+            self.add_widget(item)
         self.bind(pos=self._u, size=self._u)
         Clock.schedule_once(self._u, 0)
         self.set_step(1)
 
-    def _u(self, *a):
+    def _u(self, *args):
         self._bg.pos = self.pos
         self._bg.size = self.size
-        avail = self.width - dp(80)
-        if avail <= 0:
+        available = self.width - dp(80)
+        if available <= 0:
             return
-        seg = avail / 3.0
+        segment = available / 3.0
         y = self.top - dp(20) - dp(17.5)
-        self._ln.points = [self.x + dp(40) + seg / 2.0, y, self.x + dp(40) + seg * 2.5, y]
+        self._ln.points = [
+            self.x + dp(40) + segment / 2.0, y,
+            self.x + dp(40) + segment * 2.5, y,
+        ]
 
     def set_step(self, step):
         modes = ["idle", "idle", "idle"]
@@ -382,8 +406,8 @@ class Stepper(BoxLayout):
             modes = ["done", "active", "idle"]
         elif step == 3:
             modes = ["done", "done", "active"]
-        for it, m in zip(self.items, modes):
-            it.set_mode(m)
+        for item, mode in zip(self.items, modes):
+            item.set_mode(mode)
 
 
 class Ring(FloatLayout):
@@ -401,31 +425,40 @@ class Ring(FloatLayout):
             self._ea = Ellipse(angle_start=0, angle_end=360)
             self._ci = Color(rgba=self.c_inner)
             self._ei = Ellipse()
-        self.time_lbl = Label(text="00:00", font_size=sp(50), bold=True, color=hx("#222222"),
-                              size_hint=(1, None), height=dp(70), pos_hint={"center_x": 0.5, "center_y": 0.56})
-        self.cap_lbl = Label(text="SISA WAKTOS", font_size=sp(11), bold=True, color=hx("#9ca3af"),
-                             size_hint=(1, None), height=dp(20), pos_hint={"center_x": 0.5, "center_y": 0.33})
+        self.time_lbl = Label(
+            text="00:00", font_size=sp(50), bold=True, color=hx("#222222"),
+            size_hint=(1, None), height=dp(70),
+            pos_hint={"center_x": 0.5, "center_y": 0.56},
+        )
+        self.cap_lbl = Label(
+            text="SISA WAKTU", font_size=sp(11), bold=True, color=hx("#9ca3af"),
+            size_hint=(1, None), height=dp(20),
+            pos_hint={"center_x": 0.5, "center_y": 0.33},
+        )
         self.add_widget(self.time_lbl)
         self.add_widget(self.cap_lbl)
-        self.bind(pos=self._u, size=self._u, progress=self._u, c_arc=self._u,
-                  c_track=self._u, c_inner=self._u)
+        self.bind(
+            pos=self._u, size=self._u, progress=self._u,
+            c_arc=self._u, c_track=self._u, c_inner=self._u,
+        )
         self._u()
 
-    def _u(self, *a):
-        d = max(dp(40), min(self.width, self.height) - dp(8))
-        px, py = self.center_x - d / 2.0, self.center_y - d / 2.0
+    def _u(self, *args):
+        diameter = max(dp(40), min(self.width, self.height) - dp(8))
+        px = self.center_x - diameter / 2.0
+        py = self.center_y - diameter / 2.0
         self._ct.rgba = self.c_track
         self._et.pos = (px, py)
-        self._et.size = (d, d)
+        self._et.size = (diameter, diameter)
         self._ca.rgba = self.c_arc
         self._ea.pos = (px, py)
-        self._ea.size = (d, d)
+        self._ea.size = (diameter, diameter)
         self._ea.angle_start = 0
         self._ea.angle_end = max(0.0, min(1.0, self.progress)) * 360.0
         pad = dp(10)
         self._ci.rgba = self.c_inner
         self._ei.pos = (px + pad, py + pad)
-        self._ei.size = (max(1, d - 2 * pad), max(1, d - 2 * pad))
+        self._ei.size = (max(1, diameter - 2 * pad), max(1, diameter - 2 * pad))
 
 
 class ConveyorAnim(Widget):
@@ -440,27 +473,27 @@ class ConveyorAnim(Widget):
             Color(*hx("#d1d5db"))
             self._belt = Rectangle()
             self._boxes = []
-            for i in range(5):
-                Color(*hx("#005eaa" if i % 2 == 0 else "#e51b23"))
+            for index in range(5):
+                Color(*hx("#005eaa" if index % 2 == 0 else "#e51b23"))
                 self._boxes.append(Rectangle())
         self.bind(pos=self._layout, size=self._layout)
         self._layout()
 
-    def _layout(self, *a):
+    def _layout(self, *args):
         x, y = self.pos
-        w, h = self.size
+        width, height = self.size
         self._bg.pos = self.pos
         self._bg.size = self.size
         belt_h = dp(10)
-        belt_y = y + h * 0.28
+        belt_y = y + height * 0.28
         self._belt.pos = (x + dp(8), belt_y)
-        self._belt.size = (max(0, w - dp(16)), belt_h)
-        bw = dp(28)
-        span = max(0, w - dp(16) - bw)
-        for i, rect in enumerate(self._boxes):
-            frac = (i / 5.0 + self.phase) % 1.0
-            rect.pos = (x + dp(8) + frac * span, belt_y + belt_h)
-            rect.size = (bw, bw)
+        self._belt.size = (max(0, width - dp(16)), belt_h)
+        box_w = dp(28)
+        span = max(0, width - dp(16) - box_w)
+        for index, rect in enumerate(self._boxes):
+            fraction = (index / 5.0 + self.phase) % 1.0
+            rect.pos = (x + dp(8) + fraction * span, belt_y + belt_h)
+            rect.size = (box_w, box_w)
 
     def step(self, dt):
         self.phase = (self.phase + dt * 0.25) % 1.0
@@ -474,6 +507,10 @@ class MaxdisRoot(BoxLayout):
     def __init__(self, store, **kw):
         super().__init__(orientation="vertical", **kw)
         self.store = store
+        # File kontrol ini dibaca oleh proses service Android yang terpisah.
+        self.service_control_path = os.path.join(
+            os.path.dirname(self.store.path), "timer_service.json"
+        )
         self.cur = 0
         self.cur_qty = 0
         self.total_s = 0
@@ -508,14 +545,20 @@ class MaxdisRoot(BoxLayout):
 
     # ----------------------------- UI utama
     def _build_ui(self):
-        header = Box(orientation="horizontal", size_hint_y=None, height=dp(56),
-                     padding=[dp(14), dp(8)], spacing=dp(10), bg=[1, 1, 1, 1])
-        self.btn_menu = RBtn(text="MENU", size_hint=(None, 1), width=dp(64), fill=[1, 1, 1, 1],
-                             color=hx("#555555"), font_size=sp(14))
+        header = Box(
+            orientation="horizontal", size_hint_y=None, height=dp(56),
+            padding=[dp(14), dp(8)], spacing=dp(10), bg=[1, 1, 1, 1],
+        )
+        self.btn_menu = RBtn(
+            text="MENU", size_hint=(None, 1), width=dp(64), fill=[1, 1, 1, 1],
+            color=hx("#555555"), font_size=sp(14),
+        )
         self.btn_menu.bind(on_release=self.on_menu)
         title = Lbl(text="TIMER", bold=True, font_size=sp(20))
-        self.btn_timer = RBtn(text="SET", size_hint=(None, 1), width=dp(74), fill=hx("#e51b23"),
-                              color=(1, 1, 1, 1), font_size=sp(13), radius=dp(5))
+        self.btn_timer = RBtn(
+            text="SET", size_hint=(None, 1), width=dp(74), fill=hx("#e51b23"),
+            color=(1, 1, 1, 1), font_size=sp(13), radius=dp(5),
+        )
         self.btn_timer.bind(on_release=self.on_timer_header)
         header.add_widget(self.btn_menu)
         header.add_widget(title)
@@ -525,78 +568,104 @@ class MaxdisRoot(BoxLayout):
         self.stepper = Stepper()
         self.add_widget(self.stepper)
 
-        sv = ScrollView(do_scroll_x=False)
-        content = BoxLayout(orientation="vertical", size_hint_y=None, padding=dp(15), spacing=dp(15))
+        scroll = ScrollView(do_scroll_x=False)
+        content = BoxLayout(
+            orientation="vertical", size_hint_y=None,
+            padding=dp(15), spacing=dp(15),
+        )
         content.bind(minimum_height=content.setter("height"))
 
-        info = Box(orientation="vertical", size_hint_y=None, height=dp(90), padding=dp(14),
-                   bg=hx("#fff9c4"), border_c=hx("#fad114"), radius=dp(6))
-        wl = WrapLabel(
+        info = Box(
+            orientation="vertical", size_hint_y=None, height=dp(90), padding=dp(14),
+            bg=hx("#fff9c4"), border_c=hx("#fad114"), radius=dp(6),
+        )
+        info_label = WrapLabel(
             markup=True, halign="center", font_size=sp(13),
-            text=("[b]Isi Qty lalu tekan ENTER untuk mulai.[/b]\n"
-                  "[color=ff0000][b] color=ff0000][b]MENUTUP APLIKASI SAAT TIMER BERJALAN MUNGKIN AKAN "
-                  "MERESET LORONG YANG SEDANG DIKERJAKAN.[/b[/b][/color]"))
-        info.add_widget(wl)
-        wl.bind(height=lambda inst, h: setattr(info, "height", h + dp(28)))
+            text=(
+                "[b]Isi Qty lalu tekan ENTER untuk mulai.[/b]\n"
+                "[color=ff0000][b]color=ff0000][b][]MENUTUP APLIKASI SAAT TIMER BERJALAN "
+                "MUNGKIN AKAN MENGHENTIKAN SERVICE TIMER.[/b&][/b][/color]"
+            ),
+        )
+        info.add_widget(info_label)
+        info_label.bind(height=lambda inst, h: setattr(info, "height", h + dp(28)))
         content.add_widget(info)
 
-        container = Box(orientation="vertical", size_hint_y=None, bg=[1, 1, 1, 1],
-                        border_c=hx("#dddddd"), radius=dp(6))
+        container = Box(
+            orientation="vertical", size_hint_y=None, bg=[1, 1, 1, 1],
+            border_c=hx("#dddddd"), radius=dp(6),
+        )
         container.bind(minimum_height=container.setter("height"))
-        lh = Box(orientation="horizontal", size_hint_y=None, height=dp(44),
-                 padding=[dp(15), 0], bg=hx("#e51b23"))
-        lh.add_widget(Lbl(text="Detail Lorong", bold=True, color=(1, 1, 1, 1), font_size=sp(14)))
-        lh.add_widget(Lbl(text="Qty", bold=True, color=(1, 1, 1, 1), font_size=sp(14),
-                          halign="center", size_hint_x=None, width=dp(80)))
-        lh.add_widget(Lbl(text="Status", bold=True, color=(1, 1, 1, 1), font_size=sp(14),
-                          halign="right", size_hint_x=None, width=dp(50)))
-        container.add_widget(lh)
+        list_header = Box(
+            orientation="horizontal", size_hint_y=None, height=dp(44),
+            padding=[dp(15), 0], bg=hx("#e51b23"),
+        )
+        list_header.add_widget(Lbl(
+            text="Detail Lorong", bold=True, color=(1, 1, 1, 1), font_size=sp(14)
+        ))
+        list_header.add_widget(Lbl(
+            text="Qty", bold=True, color=(1, 1, 1, 1), font_size=sp(14),
+            halign="center", size_hint_x=None, width=dp(80),
+        ))
+        list_header.add_widget(Lbl(
+            text="Status", bold=True, color=(1, 1, 1, 1), font_size=sp(14),
+            halign="right", size_hint_x=None, width=dp(50),
+        ))
+        container.add_widget(list_header)
         self.list_box = BoxLayout(orientation="vertical", size_hint_y=None)
         self.list_box.bind(minimum_height=self.list_box.setter("height"))
         container.add_widget(self.list_box)
         content.add_widget(container)
-        sv.add_widget(content)
-        self.add_widget(sv)
+        scroll.add_widget(content)
+        self.add_widget(scroll)
 
     def render_list(self):
         self.list_box.clear_widgets()
         self.inputs = []
-        for i, (code, name) in enumerate(LORONG):
-            active = (i == self.cur)
-            row = Box(orientation="horizontal", size_hint_y=None, height=dp(66),
-                      padding=[dp(15), dp(8)], spacing=dp(4),
-                      bg=hx("#e3f2fd") if active else [1, 1, 1, 1],
-                      bar=hx("#005eaa") if active else [0, 0, 0, 0],
-                      divider=hx("#eeeeee") if i < N - 1 else [0, 0, 0, 0])
+        for index, (code, name) in enumerate(LORONG):
+            active = index == self.cur
+            row = Box(
+                orientation="horizontal", size_hint_y=None, height=dp(66),
+                padding=[dp(15), dp(8)], spacing=dp(4),
+                bg=hx("#e3f2fd") if active else [1, 1, 1, 1],
+                bar=hx("#005eaa") if active else [0, 0, 0, 0],
+                divider=hx("#eeeeee") if index < N - 1 else [0, 0, 0, 0],
+            )
             info = BoxLayout(orientation="vertical")
-            info.add_widget(Lbl(text=code, font_size=sp(12), color=hx("#888888"), valign="bottom"))
+            info.add_widget(Lbl(
+                text=code, font_size=sp(12), color=hx("#888888"), valign="bottom"
+            ))
             info.add_widget(Lbl(text=name, bold=True, font_size=sp(14), valign="top"))
             row.add_widget(info)
 
-            disabled = (i != self.cur) or self.completed[i] or self.is_running
+            disabled = index != self.cur or self.completed[index] or self.is_running
             anchor = AnchorLayout(size_hint_x=None, width=dp(80))
-            wrap = Box(size_hint=(None, None), size=(dp(60), dp(42)), padding=dp(1),
-                       bg=hx("#f7f7f7") if disabled else [1, 1, 1, 1],
-                       border_c=hx("#cccccc"), radius=dp(5))
-            inp = TextInput(multiline=False, input_filter="int", input_type="number",
-                            hint_text="0", halign="center", font_size=sp(15),
-                            background_normal="", background_active="",
-                            background_disabled_normal="", background_color=(0, 0, 0, 0),
-                            foreground_color=hx("#333333"), disabled_foreground_color=hx("#777777"),
-                            hint_text_color=hx("#aaaaaa"), cursor_color=hx("#005eaa"),
-                            padding=[0, dp(10), 0, 0], write_tab=False, disabled=disabled)
-            if self.qty_history[i] is not None:
-                inp.text = str(self.qty_history[i])
-            inp.lorong_index = i
+            wrap = Box(
+                size_hint=(None, None), size=(dp(60), dp(42)), padding=dp(1),
+                bg=hx("#f7f7f7") if disabled else [1, 1, 1, 1],
+                border_c=hx("#cccccc"), radius=dp(5),
+            )
+            inp = TextInput(
+                multiline=False, input_filter="int", input_type="number", hint_text="0",
+                halign="center", font_size=sp(15), background_normal="",
+                background_active="", background_disabled_normal="",
+                background_color=(0, 0, 0, 0), foreground_color=hx("#333333"),
+                disabled_foreground_color=hx("#777777"), hint_text_color=hx("#aaaaaa"),
+                cursor_color=hx("#005eaa"), padding=[0, dp(10), 0, 0],
+                write_tab=False, disabled=disabled,
+            )
+            if self.qty_history[index] is not None:
+                inp.text = str(self.qty_history[index])
+            inp.lorong_index = index
             inp.bind(on_text_validate=self.on_input_enter)
             wrap.add_widget(inp)
             anchor.add_widget(wrap)
             row.add_widget(anchor)
             self.inputs.append(inp)
 
-            st_anchor = AnchorLayout(anchor_x="right", size_hint_x=None, width=dp(50))
-            st_anchor.add_widget(StatusIcon(done=self.completed[i]))
-            row.add_widget(st_anchor)
+            status_anchor = AnchorLayout(anchor_x="right", size_hint_x=None, width=dp(50))
+            status_anchor.add_widget(StatusIcon(done=self.completed[index]))
+            row.add_widget(status_anchor)
             self.list_box.add_widget(row)
 
         finished = self.cur < N and self.completed[self.cur] and self.next_visible
@@ -607,7 +676,7 @@ class MaxdisRoot(BoxLayout):
         else:
             self.stepper.set_step(1)
 
-    def focus_current_input(self, *a):
+    def focus_current_input(self, *args):
         if self.cur < N and self.cur < len(self.inputs):
             inp = self.inputs[self.cur]
             if not inp.disabled:
@@ -615,32 +684,107 @@ class MaxdisRoot(BoxLayout):
 
     # ----------------------------- Popup umum
     def _modal(self, auto_dismiss=False):
-        return ModalView(size_hint=(1, 1), auto_dismiss=auto_dismiss, background="",
-                         background_color=(0, 0, 0, 0), overlay_color=OVERLAY)
+        return ModalView(
+            size_hint=(1, 1), auto_dismiss=auto_dismiss, background="",
+            background_color=(0, 0, 0, 0), overlay_color=OVERLAY,
+        )
 
-    def alert(self, title, text):
-        mv = self._modal(auto_dismiss=True)
-        card = Box(orientation="vertical", size_hint=(0.88, None), height=dp(230),
-                   padding=dp(18), spacing=dp(10), bg=[1, 1, 1, 1], radius=dp(18))
-        card.add_widget(Lbl(text=title, bold=True, font_size=sp(18), color=hx("#e51b23"),
-                            size_hint_y=None, height=dp(30), halign="center"))
-        card.add_widget(Lbl(text=text, font_size=sp(14), color=hx("#475569"), halign="center", valign="top"))
-        btn = RBtn(text="OK", size_hint_y=None, height=dp(48), color=(1, 1, 1, 1), font_size=sp(15))
-        btn.bind(on_release=lambda *a: mv.dismiss(animation=False))
-        card.add_widget(btn)
-        mv.add_widget(card)
-        mv.open(animation=False)
+    def alert(self, title, message):
+        modal = self._modal(auto_dismiss=True)
+        card = Box(
+            orientation="vertical", size_hint=(0.88, None), height=dp(230),
+            padding=dp(18), spacing=dp(10), bg=[1, 1, 1, 1], radius=dp(18),
+        )
+        card.add_widget(Lbl(
+            text=title, bold=True, font_size=sp(18), color=hx("#e51b23"),
+            size_hint_y=None, height=dp(30), halign="center",
+        ))
+        card.add_widget(Lbl(
+            text=message, font_size=sp(14), color=hx("#475569"),
+            halign="center", valign="top",
+        ))
+        button = RBtn(
+            text="OK", size_hint_y=None, height=dp(48),
+            color=(1, 1, 1, 1), font_size=sp(15),
+        )
+        button.bind(on_release=lambda *a: modal.dismiss(animation=False))
+        card.add_widget(button)
+        modal.add_widget(card)
+        modal.open(animation=False)
+
+    # ----------------------------- Kontrol Android Foreground Service
+    def write_service_control(self, mode, **extra):
+        """Tulis perintah atomik yang dibaca timer_service.py."""
+        if platform != "android":
+            return
+        data = {"mode": str(mode)}
+        data.update(extra)
+        try:
+            folder = os.path.dirname(self.service_control_path)
+            os.makedirs(folder, exist_ok=True)
+            temp_path = self.service_control_path + ".tmp"
+            with open(temp_path, "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+                fh.flush()
+            os.replace(temp_path, self.service_control_path)
+        except Exception as exc:  # noqa: BLE001
+            print("Gagal menulis kontrol service:", exc)
+
+    def start_android_service(self):
+        """Mulai ServiceTimerbackground dengan argumen lokasi file kontrol."""
+        if platform != "android":
+            return True
+        try:
+            from jnius import autoclass
+
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            package_id = str(activity.getPackageName())
+            service_class = autoclass(package_id + ".ServiceTimerbackground")
+            argument = json.dumps({
+                "control_path": self.service_control_path,
+                "alarm_path": ALARM_PATH,
+            })
+            # String icon kosong berarti p4a memakai ikon aplikasi secara default.
+            service_class.start(
+                activity,
+                "",
+                "TIMER MAXDIS",
+                "Running",
+                argument,
+            )
+            return True
+        except Exception as exc:  # noqa: BLE001
+            print("Gagal menjalankan Android foreground service:", exc)
+            return False
+
+    def set_service_mode(self, mode, start_if_needed=False, **extra):
+        """Perbarui status service; opsional memulai service jika belum aktif."""
+        if platform != "android":
+            return True
+        self.write_service_control(mode, **extra)
+        if start_if_needed:
+            return self.start_android_service()
+        return True
 
     # ----------------------------- Penyimpanan
     def save_timer(self):
-        self.store.set("timer", {"running": True, "index": self.cur, "qty": self.cur_qty,
-                                 "total": self.total_s, "end": self.t_end, "start": self.t_start})
+        self.store.set("timer", {
+            "running": True,
+            "index": self.cur,
+            "qty": self.cur_qty,
+            "total": self.total_s,
+            "end": self.t_end,
+            "start": self.t_start,
+        })
 
     def save_session(self):
-        self.store.set("session", {"index": self.cur, "qtyHistory": self.qty_history,
-                                   "completedLorong": self.completed,
-                                   "sessionStartTimestampMs": self.session_start,
-                                   "sessionRecords": self.records})
+        self.store.set("session", {
+            "index": self.cur,
+            "qtyHistory": self.qty_history,
+            "completedLorong": self.completed,
+            "sessionStartTimestampMs": self.session_start,
+            "sessionRecords": self.records,
+        })
 
     def clear_session(self):
         self.store.remove("session")
@@ -654,50 +798,58 @@ class MaxdisRoot(BoxLayout):
         self.pending_results = False
 
     def load_session(self):
-        st = self.store.get("session")
-        if not isinstance(st, dict):
+        session = self.store.get("session")
+        if not isinstance(session, dict):
             return
-        qh = st.get("qtyHistory")
-        if isinstance(qh, list):
-            out = []
-            for i in range(N):
-                v = to_int(qh[i]) if i < len(qh) else None
-                out.append(v if v and v > 0 else None)
-            self.qty_history = out
-        cl = st.get("completedLorong")
-        if isinstance(cl, list):
-            self.completed = [(i < len(cl) and cl[i] is True) for i in range(N)]
-        ss = to_float(st.get("sessionStartTimestampMs"))
-        self.session_start = ss if ss and ss > 0 else 0
-        recs = st.get("sessionRecords")
-        if isinstance(recs, list):
-            good = []
-            for r in recs:
-                if not isinstance(r, dict):
+        qty_history = session.get("qtyHistory")
+        if isinstance(qty_history, list):
+            output = []
+            for index in range(N):
+                value = to_int(qty_history[index]) if index < len(qty_history) else None
+                output.append(value if value and value > 0 else None)
+            self.qty_history = output
+        completed = session.get("completedLorong")
+        if isinstance(completed, list):
+            self.completed = [index < len(completed) and completed[index] is True for index in range(N)]
+        session_start = to_float(session.get("sessionStartTimestampMs"))
+        self.session_start = session_start if session_start and session_start > 0 else 0
+        session_records = session.get("sessionRecords")
+        if isinstance(session_records, list):
+            good_records = []
+            for record in session_records:
+                if not isinstance(record, dict):
                     continue
-                idx = to_int(r.get("index"))
-                qty = to_int(r.get("qty"))
-                s = to_float(r.get("start"))
-                f = to_float(r.get("finish"))
-                if idx is None or not (0 <= idx < N) or not qty or qty <= 0:
+                index = to_int(record.get("index"))
+                qty = to_int(record.get("qty"))
+                start = to_float(record.get("start"))
+                finish = to_float(record.get("finish"))
+                if index is None or not (0 <= index < N) or not qty or qty <= 0:
                     continue
-                if s is None or f is None or f < s:
+                if start is None or finish is None or finish < start:
                     continue
-                ad = to_float(r.get("alarmDurationMs"))
-                good.append({"index": idx, "code": LORONG[idx][0], "qty": qty, "start": s, "finish": f,
-                             "alarmDurationMs": ad if ad is not None and ad >= 0 else 0,
-                             "alarmActiveSince": None,
-                             "alarmEndedAt": to_float(r.get("alarmEndedAt"))})
-            good.sort(key=lambda r: r["index"])
-            self.records = good
-        idx = to_int(st.get("index"))
-        if idx is not None and 0 <= idx <= N:
-            self.cur = idx
+                alarm_duration = to_float(record.get("alarmDurationMs"))
+                good_records.append({
+                    "index": index,
+                    "code": LORONG[index][0],
+                    "qty": qty,
+                    "start": start,
+                    "finish": finish,
+                    "alarmDurationMs": (
+                        alarm_duration if alarm_duration is not None and alarm_duration >= 0 else 0
+                    ),
+                    "alarmActiveSince": None,
+                    "alarmEndedAt": to_float(record.get("alarmEndedAt")),
+                })
+            good_records.sort(key=lambda item: item["index"])
+            self.records = good_records
+        index = to_int(session.get("index"))
+        if index is not None and 0 <= index <= N:
+            self.cur = index
 
     def find_record(self, index):
-        for r in self.records:
-            if r["index"] == index:
-                return r
+        for record in self.records:
+            if record["index"] == index:
+                return record
         return None
 
     # ----------------------------- Startup / recovery
@@ -705,9 +857,9 @@ class MaxdisRoot(BoxLayout):
         self.load_session()
         active = self.store.get("timer")
         if isinstance(active, dict) and active.get("running") is True:
-            idx = to_int(active.get("index"))
-            if idx is not None and 0 <= idx < N:
-                self.cur = idx
+            index = to_int(active.get("index"))
+            if index is not None and 0 <= index < N:
+                self.cur = index
             self.pending_timer = active
             return
         self.store.remove("timer")
@@ -719,7 +871,7 @@ class MaxdisRoot(BoxLayout):
             else:
                 self.clear_session()
 
-    def after_start(self, *a):
+    def after_start(self, *args):
         if self.pending_timer:
             self.show_recovery()
         elif self.pending_completed:
@@ -732,40 +884,55 @@ class MaxdisRoot(BoxLayout):
     def show_recovery(self):
         if not self.pending_timer:
             return
-        mv = self._modal()
-        card = Box(orientation="vertical", size_hint=(0.88, None), height=dp(330),
-                   padding=dp(20), spacing=dp(10), bg=[1, 1, 1, 1], radius=dp(20))
-        card.add_widget(Lbl(text="TIMER DIPULIHKAN", bold=True, font_size=sp(19), color=hx("#b45309"),
-                            halign="center", size_hint_y=None, height=dp(34)))
+        modal = self._modal()
+        card = Box(
+            orientation="vertical", size_hint=(0.88, None), height=dp(330),
+            padding=dp(20), spacing=dp(10), bg=[1, 1, 1, 1], radius=dp(20),
+        )
         card.add_widget(Lbl(
-            text=("Aplikasi tertutup saat timer berjalan. Sisa waktu tetap dihitung dari waktu akhir "
-                  "sebelumnya. Tekan LANJUTKAN untuk meneruskan timer, atau RESET untuk mereset "
-                  "lorong aktif."),
-            font_size=sp(14), color=hx("#475569"), halign="center", valign="top"))
-        b1 = RBtn(text="BATAL - LANJUTKAN TIMER", size_hint_y=None, height=dp(48), fill=hx("#eef2f7"),
-                  color=hx("#334155"), font_size=sp(14))
-        b2 = RBtn(text="OKE - RESET LORONG", size_hint_y=None, height=dp(48), fill=hx("#e51b23"),
-                  color=(1, 1, 1, 1), font_size=sp(14))
-        b1.bind(on_release=lambda *a: (mv.dismiss(animation=False), self.resume_recovered()))
-        b2.bind(on_release=lambda *a: (mv.dismiss(animation=False), self.reset_recovered()))
-        card.add_widget(b1)
-        card.add_widget(b2)
-        mv.add_widget(card)
-        mv.open(animation=False)
+            text="TIMER DIPULIHKAN", bold=True, font_size=sp(19),
+            color=hx("#b45309"), halign="center", size_hint_y=None, height=dp(34),
+        ))
+        card.add_widget(Lbl(
+            text=(
+                "Aplikasi sebelumnya tertutup saat timer berjalan. Sisa waktu "
+                "dihitung dari waktu akhir yang tersimpan. Tekan LANJUTKAN untuk "
+                "meneruskan timer, atau RESET untuk mereset lorong aktif."
+            ),
+            font_size=sp(14), color=hx("#475569"), halign="center", valign="top",
+        ))
+        continue_button = RBtn(
+            text="LANJUTKAN TIMER", size_hint_y=None, height=dp(48),
+            fill=hx("#eef2f7"), color=hx("#334155"), font_size=sp(14),
+        )
+        reset_button = RBtn(
+            text="OKE - RESET", size_hint_y=None, height=dp(48),
+            fill=hx("#e51b23"), color=(1, 1, 1, 1), font_size=sp(14),
+        )
+        continue_button.bind(
+            on_release=lambda *a: (modal.dismiss(animation=False), self.resume_recovered())
+        )
+        reset_button.bind(
+            on_release=lambda *a: (modal.dismiss(animation=False), self.reset_recovered())
+        )
+        card.add_widget(continue_button)
+        card.add_widget(reset_button)
+        modal.add_widget(card)
+        modal.open(animation=False)
 
     def reset_recovered(self):
         saved = self.pending_timer
         if not saved:
             return
-        idx = to_int(saved.get("index"))
-        if idx is not None and 0 <= idx < N:
-            self.qty_history[idx] = None
-            self.completed[idx] = False
-            self.records = [r for r in self.records if r["index"] != idx]
-            if idx == 0:
+        index = to_int(saved.get("index"))
+        if index is not None and 0 <= index < N:
+            self.qty_history[index] = None
+            self.completed[index] = False
+            self.records = [record for record in self.records if record["index"] != index]
+            if index == 0:
                 self.session_start = 0
                 self.records = []
-            self.cur = idx
+            self.cur = index
             self.save_session()
         self.pending_timer = None
         self.store.remove("timer")
@@ -781,21 +948,24 @@ class MaxdisRoot(BoxLayout):
         saved = self.pending_timer
         if not saved:
             return
-        idx = to_int(saved.get("index"))
+        index = to_int(saved.get("index"))
         qty = to_int(saved.get("qty"))
         total = to_int(saved.get("total"))
         end = to_float(saved.get("end"))
         start = to_float(saved.get("start"))
-        if (idx is None or not (0 <= idx < N) or qty is None or not valid_qty(qty) or total != qty * 5
-                or end is None or end <= 0 or start is None or start <= 0):
+        if (
+            index is None or not (0 <= index < N) or qty is None or not valid_qty(qty)
+            or total != qty * 5 or end is None or end <= 0
+            or start is None or start <= 0
+        ):
             self.reset_recovered()
             return
-        self.cur, self.cur_qty, self.total_s = idx, qty, total
+        self.cur, self.cur_qty, self.total_s = index, qty, total
         self.t_end, self.t_start = end, start
         self.is_running = True
-        self.completed[idx] = False
+        self.completed[index] = False
         self.pending_timer = None
-        self.title_lbl.text = LORONG[idx][1]
+        self.title_lbl.text = LORONG[index][1]
         self.qty_lbl.text = "QTY %d" % qty
         self.set_alarm_style(False)
         self.set_next_visible(False)
@@ -805,6 +975,11 @@ class MaxdisRoot(BoxLayout):
             self.start_anim()
         self.save_timer()
         self.save_session()
+        self.set_service_mode(
+            "timer", start_if_needed=True,
+            index=self.cur, qty=self.cur_qty, end=self.t_end,
+            label=LORONG[self.cur][1],
+        )
         self.render_list()
         self.update_display()
         if self.is_running:
@@ -812,12 +987,12 @@ class MaxdisRoot(BoxLayout):
             self.timer_ev = Clock.schedule_interval(self.update_display, 0.2)
 
     def restore_completed(self):
-        i = self.cur
-        if i < 0 or i >= N or not self.completed[i]:
+        index = self.cur
+        if index < 0 or index >= N or not self.completed[index]:
             return
-        self.cur_qty = self.qty_history[i] or 0
+        self.cur_qty = self.qty_history[index] or 0
         self.is_running = False
-        self.title_lbl.text = LORONG[i][1]
+        self.title_lbl.text = LORONG[index][1]
         self.qty_lbl.text = "QTY %d" % self.cur_qty
         self.ring.time_lbl.text = "00:00"
         self.ring.progress = 1.0
@@ -826,10 +1001,10 @@ class MaxdisRoot(BoxLayout):
         self.set_next_visible(True)
         self.set_alarm_style(True)
         self.show_timer_modal()
-        rec = self.find_record(i)
-        if rec:
-            rec["alarmActiveSince"] = None
-            rec["alarmEndedAt"] = None
+        record = self.find_record(index)
+        if record:
+            record["alarmActiveSince"] = None
+            record["alarmEndedAt"] = None
             self.save_session()
         self.pending_completed = False
         self.start_alarm()
@@ -839,49 +1014,66 @@ class MaxdisRoot(BoxLayout):
     def _build_timer_modal(self):
         self.timer_modal = self._modal()
         self.timer_modal.bind(on_dismiss=lambda *a: setattr(self, "timer_shown", False))
-        self.card = Box(orientation="vertical", size_hint=(0.94, None), height=dp(600),
-                        padding=[dp(18), dp(18), dp(18), dp(16)], spacing=dp(6),
-                        bg=hx("#f8fafc"), radius=dp(24))
+        self.card = Box(
+            orientation="vertical", size_hint=(0.94, None), height=dp(600),
+            padding=[dp(18), dp(18), dp(18), dp(16)], spacing=dp(6),
+            bg=hx("#f8fafc"), radius=dp(24),
+        )
         top = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(32), spacing=dp(8))
-        self.badge = Box(orientation="horizontal", size_hint_x=None, width=dp(140),
-                         padding=[dp(10), 0], spacing=dp(4), bg=hx("#e3f2fd"), radius=dp(14))
+        self.badge = Box(
+            orientation="horizontal", size_hint_x=None, width=dp(140),
+            padding=[dp(10), 0], spacing=dp(4), bg=hx("#e3f2fd"), radius=dp(14),
+        )
         dot_wrap = AnchorLayout(size_hint_x=None, width=dp(12))
         dot_wrap.add_widget(Dot())
         self.badge_lbl = Lbl(text="TIMER AKTIF", bold=True, font_size=sp(12), color=hx("#005eaa"))
         self.badge.add_widget(dot_wrap)
         self.badge.add_widget(self.badge_lbl)
-        self.qty_box = Box(orientation="horizontal", size_hint_x=None, width=dp(100),
-                           padding=[dp(8), 0], bg=[1, 1, 1, 1], radius=dp(14))
-        self.qty_lbl = Lbl(text="QTY 0", bold=True, font_size=sp(12), color=hx("#555555"), halign="center")
+        self.qty_box = Box(
+            orientation="horizontal", size_hint_x=None, width=dp(100),
+            padding=[dp(8), 0], bg=[1, 1, 1, 1], radius=dp(14),
+        )
+        self.qty_lbl = Lbl(
+            text="QTY 0", bold=True, font_size=sp(12), color=hx("#555555"), halign="center"
+        )
         self.qty_box.add_widget(self.qty_lbl)
         top.add_widget(self.badge)
         top.add_widget(Widget())
         top.add_widget(self.qty_box)
         self.card.add_widget(top)
 
-        self.title_lbl = Lbl(text="LORONG X", bold=True, font_size=sp(26), color=hx("#1f2937"),
-                             halign="center", size_hint_y=None, height=dp(40))
-        self.sub_lbl = Lbl(text="Sedang mengerjakan...", font_size=sp(14), color=hx("#6b7280"),
-                           halign="center", size_hint_y=None, height=dp(24))
+        self.title_lbl = Lbl(
+            text="LORONG X", bold=True, font_size=sp(26), color=hx("#1f2937"),
+            halign="center", size_hint_y=None, height=dp(40),
+        )
+        self.sub_lbl = Lbl(
+            text="Sedang mengerjakan...", font_size=sp(14), color=hx("#6b7280"),
+            halign="center", size_hint_y=None, height=dp(24),
+        )
         self.card.add_widget(self.title_lbl)
         self.card.add_widget(self.sub_lbl)
 
         self.anim = ConveyorAnim(size_hint_y=None, height=dp(90))
         self.card.add_widget(self.anim)
-
         self.ring = Ring()
         self.card.add_widget(self.ring)
 
-        self.msg_box = Box(orientation="vertical", size_hint_y=None, height=dp(50),
-                           padding=[dp(14), dp(6)], bg=[1, 1, 1, 0.9], radius=dp(14))
-        self.msg_lbl = Lbl(text="Waktu berjalan.", bold=True, font_size=sp(15), color=hx("#4b5563"),
-                           halign="center")
+        self.msg_box = Box(
+            orientation="vertical", size_hint_y=None, height=dp(50),
+            padding=[dp(14), dp(6)], bg=[1, 1, 1, 0.9], radius=dp(14),
+        )
+        self.msg_lbl = Lbl(
+            text="Waktu berjalan.", bold=True, font_size=sp(15),
+            color=hx("#4b5563"), halign="center",
+        )
         self.msg_box.add_widget(self.msg_lbl)
         self.card.add_widget(self.msg_box)
 
-        self.btn_next = RBtn(text="LANJUT BERIKUTNYA", size_hint_y=None, height=0, opacity=0,
-                             disabled=True, radius=dp(26), fill=hx("#e51b23"), color=(1, 1, 1, 1),
-                             font_size=sp(15))
+        self.btn_next = RBtn(
+            text="BERIKUTNYA", size_hint_y=None, height=0, opacity=0,
+            disabled=True, radius=dp(26), fill=hx("#e51b23"),
+            color=(1, 1, 1, 1), font_size=sp(15),
+        )
         self.btn_next.bind(on_release=self.finish_lorong)
         self.card.add_widget(self.btn_next)
         self.timer_modal.add_widget(self.card)
@@ -959,9 +1151,9 @@ class MaxdisRoot(BoxLayout):
 
     def _flash(self, dt):
         self.flash_on = not self.flash_on
-        col = hx("#ff5252") if self.flash_on else hx("#e51b23")
-        self.card.bg = col
-        self.ring.c_inner = col
+        color = hx("#ff5252") if self.flash_on else hx("#e51b23")
+        self.card.bg = color
+        self.ring.c_inner = color
 
     # ----------------------------- Input & timer
     def on_input_enter(self, inp):
@@ -971,8 +1163,11 @@ class MaxdisRoot(BoxLayout):
             return
         qty = to_int(inp.text.strip()) if inp.text.strip() else None
         if qty is None or not valid_qty(qty):
-            self.alert("if self.content[self.cur]:return.add_widget(message)Peringatan", "Masukkan Qty berupa bilangan bulat positif. Angka desimal, "
-                                     "nol, dan nilai terlalu besar tidak diperbolehkan.[]")
+            self.alert(
+                "if qty None or not valid_qty(qty):self.alertPeringatan",
+                "Masukkan Qty berupa bilangan bulat positif. Angka desimal, nol, "
+                "dan nilai terlalu besar tidak diperbolehkan.",
+            )
             return
         if self.completed[self.cur]:
             return
@@ -982,10 +1177,14 @@ class MaxdisRoot(BoxLayout):
         if self.is_running or self.cur >= N:
             return False
         if not valid_qty(qty):
-            self.alert("Peringatan", "Qty harus berupa bilangan bulat positif dan tidak melebihi batas timer.")
+            self.alert(
+                "Peringatan",
+                "Qty harus berupa bilangan bulat positif dan tidak melebihi batas timer.",
+            )
             return False
         self.stop_timer_loop()
-        self.stop_alarm()
+        # Jangan kirim mode stop ke service: service yang sama akan dialihkan ke mode timer.
+        self.stop_alarm(stop_service=False)
         for inp in self.inputs:
             inp.focus = False
         self.cur_qty = qty
@@ -998,6 +1197,14 @@ class MaxdisRoot(BoxLayout):
         self.t_end = self.t_start + self.total_s * 1000
         self.save_timer()
         self.save_session()
+
+        # Jalankan/update service sebelum menampilkan timer.
+        self.set_service_mode(
+            "timer", start_if_needed=True,
+            index=self.cur, qty=qty, end=self.t_end,
+            label=LORONG[self.cur][1],
+        )
+
         self.title_lbl.text = LORONG[self.cur][1]
         self.qty_lbl.text = "QTY %d" % qty
         self.msg_lbl.text = "Waktu berjalan."
@@ -1024,7 +1231,7 @@ class MaxdisRoot(BoxLayout):
         remaining = max(0, self.t_end - now_ms())
         seconds = int(math.ceil(remaining / 1000.0))
         self.ring.time_lbl.text = "%02d:%02d" % (seconds // 60, seconds % 60)
-        progress = (seconds / float(self.total_s)) if self.total_s > 0 else 0
+        progress = seconds / float(self.total_s) if self.total_s > 0 else 0
         self.ring.progress = max(0.0, min(1.0, progress))
         if seconds <= 10:
             self.msg_lbl.text = "Hampir selesai!"
@@ -1044,15 +1251,21 @@ class MaxdisRoot(BoxLayout):
         self.stop_timer_loop()
         self.store.remove("timer")
         self.keep_awake(False)
-        self.t_end = 0
         finish_ts = now_ms()
         self.qty_history[self.cur] = self.cur_qty
         self.completed[self.cur] = True
-        self.records = [r for r in self.records if r["index"] != self.cur]
-        self.records.append({"index": self.cur, "code": LORONG[self.cur][0], "qty": self.cur_qty,
-                             "start": self.t_start, "finish": finish_ts,
-                             "alarmDurationMs": 0, "alarmActiveSince": None, "alarmEndedAt": None})
-        self.records.sort(key=lambda r: r["index"])
+        self.records = [record for record in self.records if record["index"] != self.cur]
+        self.records.append({
+            "index": self.cur,
+            "code": LORONG[self.cur][0],
+            "qty": self.cur_qty,
+            "start": self.t_start,
+            "finish": finish_ts,
+            "alarmDurationMs": 0,
+            "alarmActiveSince": None,
+            "alarmEndedAt": None,
+        })
+        self.records.sort(key=lambda record: record["index"])
         self.save_session()
         self.ring.time_lbl.text = "00:00"
         self.ring.progress = 1.0
@@ -1069,51 +1282,70 @@ class MaxdisRoot(BoxLayout):
         if _android_keep_on is not None:
             try:
                 _android_keep_on(bool(flag))
-            except Exception as exc:  # noqa
+            except Exception as exc:  # noqa: BLE001
                 print("keep_awake:", exc)
 
     def release_sound(self):
-        snd = self.sound
+        sound = self.sound
         self.sound = None
-        if snd is not None:
+        if sound is not None:
             try:
-                snd.unbind(on_stop=self.on_alarm_sound_stop)
-                snd.stop()
-                snd.unload()
-            except Exception as exc:  # noqa
+                sound.unbind(on_stop=self.on_alarm_sound_stop)
+                sound.stop()
+                sound.unload()
+            except Exception as exc:  # noqa: BLE001
                 print("Release sound:", exc)
 
-    def play_alarm_clip(self, *a):
+    def play_alarm_clip(self, *args):
         self.repeat_ev = None
         if not self.alarm_active:
             return
         self.release_sound()
-        snd = SoundLoader.load(ALARM_PATH)
-        if snd is None:
-            self.msg_lbl.text = "WAKTU HABIS SoundLoader.load(notifikasi.mp3) snd is None"
-            self.stop_alarm()
+        sound = SoundLoader.load(ALARM_PATH)
+        if sound is None:
+            self.msg_lbl.text = "WAKTU HABIS: load(ALARM_PATH) notifikasi.mp3 tidak dapat dimuat."
+            # Pada Android service adalah pemutar utama. Jangan mematikan service
+            # hanya karena fallback SoundLoader pada proses UI gagal.
+            if platform != "android":
+                self.stop_alarm()
             return
-        snd.loop = False
-        snd.volume = 1.0
-        snd.bind(on_stop=self.on_alarm_sound_stop)
-        self.sound = snd
-        snd.play()
+        sound.loop = False
+        sound.volume = 1.0
+        sound.bind(on_stop=self.on_alarm_sound_stop)
+        self.sound = sound
+        sound.play()
 
-    def on_alarm_sound_stop(self, snd):
-        if not self.alarm_active or snd is not self.sound:
+    def on_alarm_sound_stop(self, sound):
+        if not self.alarm_active or sound is not self.sound:
             return
         if self.repeat_ev is not None:
             self.repeat_ev.cancel()
         self.repeat_ev = Clock.schedule_once(self.play_alarm_clip, ALARM_GAP_S)
 
     def start_alarm(self):
-        self.stop_alarm()
+        # Bersihkan alarm lokal sebelumnya tanpa menghentikan service Android.
+        self.stop_alarm(stop_service=False)
         self.alarm_active = True
         self.start_alarm_tracking()
-        self.play_alarm_clip()
+        if platform == "android":
+            self.write_service_control(
+                "alarm",
+                index=self.cur,
+                qty=self.cur_qty,
+                end=0,
+                label=LORONG[self.cur][1] if 0 <= self.cur < N else "TIMER",
+            )
+            if not self.start_android_service():
+                # Fallback UI jika service tidak berhasil dimulai.
+                print("PERINGATAN: foreground service alarm gagal dimulai; mencoba SoundLoader.")
+                self.play_alarm_clip()
+        else:
+            self.play_alarm_clip()
 
-    def stop_alarm(self):
+    def stop_alarm(self, stop_service=True):
         self.alarm_active = False
+        if platform == "android" and stop_service:
+            self.write_service_control("stop")
         self.finish_alarm_tracking()
         if self.repeat_ev is not None:
             self.repeat_ev.cancel()
@@ -1121,34 +1353,34 @@ class MaxdisRoot(BoxLayout):
         self.release_sound()
 
     def start_alarm_tracking(self):
-        rec = self.find_record(self.cur)
-        if not rec:
+        record = self.find_record(self.cur)
+        if not record:
             return
         if self.track_ev is not None:
             self.track_ev.cancel()
             self.track_ev = None
         self.track_index = self.cur
-        rec["alarmDurationMs"] = max(0, to_float(rec.get("alarmDurationMs")) or 0)
-        rec["alarmActiveSince"] = now_ms()
-        rec["alarmEndedAt"] = None
+        record["alarmDurationMs"] = max(0, to_float(record.get("alarmDurationMs")) or 0)
+        record["alarmActiveSince"] = now_ms()
+        record["alarmEndedAt"] = None
         self.save_session()
         self.track_ev = Clock.schedule_interval(self.checkpoint_alarm, 1)
 
     def checkpoint_alarm(self, dt):
         if self.track_index is None:
             return
-        rec = self.find_record(self.track_index)
-        if not rec:
+        record = self.find_record(self.track_index)
+        if not record:
             return
-        cp = to_float(rec.get("alarmActiveSince"))
-        if not cp or cp <= 0:
+        checkpoint = to_float(record.get("alarmActiveSince"))
+        if not checkpoint or checkpoint <= 0:
             return
-        cur = now_ms()
-        elapsed = max(0, cur - cp)
+        current = now_ms()
+        elapsed = max(0, current - checkpoint)
         if elapsed <= 0:
             return
-        rec["alarmDurationMs"] = (to_float(rec.get("alarmDurationMs")) or 0) + elapsed
-        rec["alarmActiveSince"] = cur
+        record["alarmDurationMs"] = (to_float(record.get("alarmDurationMs")) or 0) + elapsed
+        record["alarmActiveSince"] = current
         self.save_session()
 
     def finish_alarm_tracking(self):
@@ -1156,56 +1388,66 @@ class MaxdisRoot(BoxLayout):
             self.track_ev.cancel()
             self.track_ev = None
         if self.track_index is not None:
-            rec = self.find_record(self.track_index)
-            if rec:
-                cp = to_float(rec.get("alarmActiveSince"))
-                cur = now_ms()
-                if cp and cp > 0:
-                    rec["alarmDurationMs"] = (to_float(rec.get("alarmDurationMs")) or 0) + max(0, cur - cp)
-                rec["alarmActiveSince"] = None
-                rec["alarmEndedAt"] = cur
+            record = self.find_record(self.track_index)
+            if record:
+                checkpoint = to_float(record.get("alarmActiveSince"))
+                current = now_ms()
+                if checkpoint and checkpoint > 0:
+                    record["alarmDurationMs"] = (
+                        (to_float(record.get("alarmDurationMs")) or 0)
+                        + max(0, current - checkpoint)
+                    )
+                record["alarmActiveSince"] = None
+                record["alarmEndedAt"] = current
                 self.save_session()
         self.track_index = None
 
     # ----------------------------- Perhitungan hasil
     def ordered_records(self):
-        return sorted(self.records, key=lambda r: r["index"])
+        return sorted(self.records, key=lambda record: record["index"])
 
     def calc_total_qty(self):
-        return sum(v for v in self.qty_history if isinstance(v, int) and v > 0)
+        return sum(value for value in self.qty_history if isinstance(value, int) and value > 0)
 
     @staticmethod
     def calc_work(records):
-        return sum((r["finish"] - r["start"]) / 1000.0 for r in records if r["finish"] > r["start"])
+        return sum(
+            (record["finish"] - record["start"]) / 1000.0
+            for record in records
+            if record["finish"] > record["start"]
+        )
 
     @staticmethod
     def calc_gap(records):
         gap = 0.0
-        for i in range(1, len(records)):
-            g = records[i]["start"] - records[i - 1]["finish"]
-            if g > 0:
-                gap += g / 1000.0
+        for index in range(1, len(records)):
+            difference = records[index]["start"] - records[index - 1]["finish"]
+            if difference > 0:
+                gap += difference / 1000.0
         return gap
 
     @staticmethod
     def calc_actual(records):
         if not records:
             return 0.0
-        a, b = records[0]["start"], records[-1]["finish"]
-        return (b - a) / 1000.0 if b >= a else 0.0
+        first, last = records[0]["start"], records[-1]["finish"]
+        return (last - first) / 1000.0 if last >= first else 0.0
 
     @staticmethod
     def calc_alarm(records):
-        return sum(max(0.0, (to_float(r.get("alarmDurationMs")) or 0) / 1000.0) for r in records)
+        return sum(
+            max(0.0, (to_float(record.get("alarmDurationMs")) or 0) / 1000.0)
+            for record in records
+        )
 
     @staticmethod
     def evaluate(gap, actual):
         if actual <= 0:
             return 0.0, "good", "DATA WAKTU BELUM CUKUP"
-        pct = gap / actual * 100.0
-        if pct > 10:
-            return pct, "slow", "LAMBAT&"
-        return pct, "good", "MANTAP"
+        percentage = gap / actual * 100.0
+        if percentage > 10:
+            return percentage, "slow", "LAMBAT"
+        return percentage, "good", "MANTAP"
 
     def show_result_popup(self):
         records = self.ordered_records()
@@ -1213,47 +1455,73 @@ class MaxdisRoot(BoxLayout):
             self.alert("Peringatan", "Data sesi belum lengkap. Pastikan semua lorong selesai.")
             return
         total_qty = self.calc_total_qty()
-        target = (total_qty / 12.0) * 60.0  # Total Qty / 12 = menit
+        target = (total_qty / 12.0) * 60.0
         work = self.calc_work(records)
         gap = self.calc_gap(records)
         actual = self.calc_actual(records)
         alarm = self.calc_alarm(records)
-        pct, kind, text = self.evaluate(gap, actual)
+        percentage, kind, result_text = self.evaluate(gap, actual)
         first_start, last_finish = records[0]["start"], records[-1]["finish"]
 
-        mv = self._modal()
-        card = Box(orientation="vertical", size_hint=(0.92, None), height=min(dp(680), Window.height * 0.94),
-                   padding=dp(18), spacing=dp(8), bg=[1, 1, 1, 1], radius=dp(20))
-        sv = ScrollView(do_scroll_x=False)
+        modal = self._modal()
+        card = Box(
+            orientation="vertical", size_hint=(0.92, None),
+            height=min(dp(680), Window.height * 0.94),
+            padding=dp(18), spacing=dp(8), bg=[1, 1, 1, 1], radius=dp(20),
+        )
+        scroll = ScrollView(do_scroll_x=False)
         content = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(10))
         content.bind(minimum_height=content.setter("height"))
 
-        ic_anchor = AnchorLayout(size_hint_y=None, height=dp(72))
-        ic = Box(size_hint=(None, None), size=(dp(66), dp(66)), bg=hx("#e3f2fd"), radius=dp(33))
-        ic.add_widget(Lbl(text="OK", bold=True, font_size=sp(22), color=hx("#005eaa"), halign="center"))
-        ic_anchor.add_widget(ic)
-        content.add_widget(ic_anchor)
-        content.add_widget(Lbl(text="SELESAI", bold=True, font_size=sp(20), color=hx("#e51b23"),
-                               halign="center", size_hint_y=None, height=dp(30)))
-        content.add_widget(Lbl(text="Pengerjaan", font_size=sp(14), color=hx("#64748b"),
-                               halign="center", size_hint_y=None, height=dp(22)))
-        good = (kind == "good")
-        st = Box(size_hint_y=None, height=dp(52), bg=hx("#e8f5e9") if good else hx("#ffebee"), radius=dp(14))
-        st.add_widget(Lbl(text=text, bold=True, font_size=sp(16), halign="center",
-                          color=hx("#2e7d32") if good else hx("#c62828")))
-        content.add_widget(st)
+        icon_anchor = AnchorLayout(size_hint_y=None, height=dp(72))
+        icon_box = Box(
+            size_hint=(None, None), size=(dp(66), dp(66)),
+            bg=hx("#e3f2fd"), radius=dp(33),
+        )
+        icon_box.add_widget(Lbl(
+            text="OK", bold=True, font_size=sp(22),
+            color=hx("#005eaa"), halign="center",
+        ))
+        icon_anchor.add_widget(icon_box)
+        content.add_widget(icon_anchor)
+        content.add_widget(Lbl(
+            text="SELESAI", bold=True, font_size=sp(20), color=hx("#e51b23"),
+            halign="center", size_hint_y=None, height=dp(30),
+        ))
+        content.add_widget(Lbl(
+            text="Pengerjaan", font_size=sp(14), color=hx("#64748b"),
+            halign="center", size_hint_y=None, height=dp(22),
+        ))
+        good = kind == "good"
+        status = Box(
+            size_hint_y=None, height=dp(52),
+            bg=hx("#e8f5e9") if good else hx("#ffebee"), radius=dp(14),
+        )
+        status.add_widget(Lbl(
+            text=result_text, bold=True, font_size=sp(16), halign="center",
+            color=hx("#2e7d32") if good else hx("#c62828"),
+        ))
+        content.add_widget(status)
 
-        def rcard(label, value):
-            c = Box(orientation="vertical", size_hint_y=None, height=dp(72), padding=dp(11),
-                    bg=hx("#f8fafc"), border_c=hx("#e5e7eb"), radius=dp(12))
-            c.add_widget(Lbl(text=label.upper(), bold=True, font_size=sp(10), color=hx("#94a3b8"),
-                             valign="bottom"))
-            c.add_widget(Lbl(text=value, bold=True, font_size=sp(16), color=hx("#1f2937"), valign="top"))
-            return c
+        def result_card(label, value):
+            result = Box(
+                orientation="vertical", size_hint_y=None, height=dp(72),
+                padding=dp(11), bg=hx("#f8fafc"),
+                border_c=hx("#e5e7eb"), radius=dp(12),
+            )
+            result.add_widget(Lbl(
+                text=label.upper(), bold=True, font_size=sp(10),
+                color=hx("#94a3b8"), valign="bottom",
+            ))
+            result.add_widget(Lbl(
+                text=value, bold=True, font_size=sp(16),
+                color=hx("#1f2937"), valign="top",
+            ))
+            return result
 
         grid = GridLayout(cols=2, spacing=dp(10), size_hint_y=None)
         grid.bind(minimum_height=grid.setter("height"))
-        for label, value in [
+        metrics = [
             ("Total Qty", ("{:,}".format(total_qty)).replace(",", ".")),
             ("Shift", get_shift(first_start)),
             ("Akumulasi Waktu", format_duration(target)),
@@ -1261,35 +1529,53 @@ class MaxdisRoot(BoxLayout):
             ("Total Gap", format_duration(gap)),
             ("Waktu Aktual", format_duration(actual)),
             ("Total Durasi Alarm", format_duration(alarm)),
-            ("Persentase Gap", "%.1f%%" % pct),
-        ]:
-            grid.add_widget(rcard(label, value))
+            ("Persentase Gap", "%.1f%%" % percentage),
+        ]
+        for label, value in metrics:
+            grid.add_widget(result_card(label, value))
         content.add_widget(grid)
-        content.add_widget(rcard("Waktu Selesai", format_datetime(last_finish)))
+        content.add_widget(result_card("Waktu Selesai", format_datetime(last_finish)))
         note = Box(size_hint_y=None, height=dp(44), bg=hx("#f1f5f9"), radius=dp(11))
-        note.add_widget(Lbl(text="___", font_size=sp(12), color=hx("#475569"), halign="center"))
+        note.add_widget(Lbl(
+            text="___", font_size=sp(12), color=hx("#475569"), halign="center"
+        ))
         content.add_widget(note)
-        ok = RBtn(text="SELESAI", size_hint_y=None, height=dp(50), color=(1, 1, 1, 1), font_size=sp(16))
-        ok.bind(on_release=lambda *a: (mv.dismiss(animation=False), self.reset_completed_session()))
-        content.add_widget(ok)
-        sv.add_widget(content)
-        card.add_widget(sv)
-        mv.add_widget(card)
-        mv.open(animation=False)
+        done_button = RBtn(
+            text="SELESAI", size_hint_y=None, height=dp(50),
+            color=(1, 1, 1, 1), font_size=sp(16),
+        )
+        done_button.bind(
+            on_release=lambda *a: (modal.dismiss(animation=False), self.reset_completed_session())
+        )
+        content.add_widget(done_button)
+        scroll.add_widget(content)
+        card.add_widget(scroll)
+        modal.add_widget(card)
+        modal.open(animation=False)
 
     # ----------------------------- Lorong berikutnya / reset
-    def finish_lorong(self, *a):
-        self.stop_alarm()
+    def finish_lorong(self, *args):
+        # Hentikan alarm, tetapi pertahankan service dalam mode standby di antara lorong.
+        self.stop_alarm(stop_service=False)
         self.store.remove("timer")
         self.keep_awake(False)
         self.hide_timer_modal()
         self.set_next_visible(False)
         self.cur += 1
         self.save_session()
+
         if self.cur >= N:
+            self.write_service_control("stop")
             self.render_list()
             self.show_result_popup()
             return
+
+        self.write_service_control(
+            "standby",
+            index=self.cur,
+            end=0,
+            label="Menunggu lorong berikutnya",
+        )
         self.render_list()
         Clock.schedule_once(self.focus_current_input, 0.15)
 
@@ -1298,13 +1584,14 @@ class MaxdisRoot(BoxLayout):
         self.stop_timer_loop()
         self.clear_session()
         self.store.remove("timer")
+        self.write_service_control("stop")
         self.hide_timer_modal()
         self.set_next_visible(False)
         self.render_list()
         Clock.schedule_once(self.focus_current_input, 0.15)
 
     # ----------------------------- Header
-    def on_menu(self, *a):
+    def on_menu(self, *args):
         if self.alarm_active:
             self.stop_alarm()
         self.save_session()
@@ -1312,11 +1599,11 @@ class MaxdisRoot(BoxLayout):
             self.save_timer()
         try:
             webbrowser.open(MENU_URL)
-        except Exception as exc:  # noqa
+        except Exception as exc:  # noqa: BLE001
             print("Menu:", exc)
             self.alert("Menu", "Tidak dapat membuka menu.")
 
-    def on_timer_header(self, *a):
+    def on_timer_header(self, *args):
         if self.is_running or self.alarm_active:
             self.show_timer_modal()
             if self.is_running:
@@ -1325,8 +1612,10 @@ class MaxdisRoot(BoxLayout):
             self.focus_current_input()
 
     # ----------------------------- Tutorial (coach)
-    COACH = ["Tombol MENU digunakan untuk membuka navigasi aplikasi lainnya.",
-             "Masukkan QTY barang di kolom yang aktif, lalu tekan ENTER untuk memulai timer."]
+    COACH = [
+        "Tombol MENU digunakan untuk membuka navigasi aplikasi lainnya.",
+        "Masukkan QTY barang di kolom yang aktif, lalu tekan ENTER untuk memulai timer.",
+    ]
 
     def start_coach(self):
         if self.store.get("coach_done") is True:
@@ -1335,31 +1624,37 @@ class MaxdisRoot(BoxLayout):
         self.coach_step = 0
         self.show_coach_step()
 
-    def show_coach_step(self, *a):
+    def show_coach_step(self, *args):
         if self.coach_step >= len(self.COACH):
             self.store.set("coach_done", True)
             self.focus_current_input()
             return
         last = self.coach_step == len(self.COACH) - 1
-        mv = self._modal()
-        card = Box(orientation="vertical", size_hint=(0.86, None), height=dp(210), padding=dp(16),
-                   spacing=dp(12), bg=[1, 1, 1, 1], radius=dp(10))
+        modal = self._modal()
+        card = Box(
+            orientation="vertical", size_hint=(0.86, None), height=dp(210),
+            padding=dp(16), spacing=dp(12), bg=[1, 1, 1, 1], radius=dp(10),
+        )
         card.add_widget(Lbl(text=self.COACH[self.coach_step], font_size=sp(15), valign="top"))
-        btn = RBtn(text="Mulai Kerja!" if last else "Lanjut", size_hint=(None, None), size=(dp(130), dp(42)),
-                   fill=hx("#005eaa"), color=(1, 1, 1, 1), radius=dp(6), pos_hint={"right": 1})
+        button = RBtn(
+            text="Mulai Kerja!" if last else "Lanjut",
+            size_hint=(None, None), size=(dp(130), dp(42)),
+            fill=hx("#005eaa"), color=(1, 1, 1, 1),
+            radius=dp(6), pos_hint={"right": 1},
+        )
         row = BoxLayout(size_hint_y=None, height=dp(42))
         row.add_widget(Widget())
-        row.add_widget(btn)
+        row.add_widget(button)
         card.add_widget(row)
 
-        def _next(*x):
-            mv.dismiss(animation=False)
+        def next_step(*unused):
+            modal.dismiss(animation=False)
             self.coach_step += 1
             Clock.schedule_once(self.show_coach_step, 0.1)
 
-        btn.bind(on_release=_next)
-        mv.add_widget(card)
-        mv.open(animation=False)
+        button.bind(on_release=next_step)
+        modal.add_widget(card)
+        modal.open(animation=False)
 
     # ----------------------------- Siklus aplikasi
     def on_resume(self):
@@ -1383,11 +1678,29 @@ class TimerMaxdisApp(App):
         Window.bind(on_keyboard=self.root_widget.on_keyboard)
         return self.root_widget
 
+    def on_start(self):
+        """Minta izin notifikasi Android 13+ agar notifikasi terlihat di drawer."""
+        if platform != "android":
+            return
+        try:
+            from android.permissions import check_permission, request_permissions
+            from jnius import autoclass
+
+            sdk = int(autoclass("android.os.Build$VERSION").SDK_INT)
+            permission = "android.permission.POST_NOTIFICATIONS"
+            if sdk >= 33 and not check_permission(permission):
+                request_permissions([permission])
+        except Exception as exc:  # noqa: BLE001
+            print("Permintaan izin notifikasi:", exc)
+
     def on_pause(self):
+        # True membuat aplikasi Kivy tetap boleh berada di pause/background.
+        # Foreground service terpisah tetap mengelola timer dan alarm.
         return True
 
     def on_resume(self):
-        self.root_widget.on_resume()
+        if getattr(self, "root_widget", None):
+            self.root_widget.on_resume()
 
 
 if __name__ == "__main__":
