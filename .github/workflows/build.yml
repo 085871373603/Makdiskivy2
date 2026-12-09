@@ -82,6 +82,14 @@ jobs:
             tail -n 60 clean.log
           fi
 
+      - name: Isi build.gradle hasil generate (hanya jika gagal)
+        if: failure()
+        shell: bash
+        run: |
+          F=$(ls .buildozer/android/platform/build-*/dists/*/build.gradle 2>/dev/null | head -n 1 || true)
+          echo "File: $F"
+          if [ -n "$F" ]; then cat -n "$F" | sed -n '15,45p'; fi
+
       - name: Upload log build
         if: always()
         uses: actions/upload-artifact@v4
