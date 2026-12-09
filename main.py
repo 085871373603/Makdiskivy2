@@ -583,8 +583,9 @@ class MaxdisRoot(BoxLayout):
             markup=True, halign="center", font_size=sp(13),
             text=(
                 "[b]Isi Qty lalu tekan ENTER untuk mulai.[/b]\n"
-                "[color=ff0000][b]color=ff0000][b][]MENUTUP APLIKASI SAAT TIMER BERJALAN "
-                "MUNGKIN AKAN MENGHENTIKAN SERVICE TIMER.[/b&][/b][/color]"
+                "[color=ff0000][b]MENUTUP APLIKASI SAAT TIMER BERJALAN "
+                "TIDAK AKAN MENGHENTIKAN SERVICE TIMER. Namun, jangan gunakan "
+                "Force Stop untuk menutup aplikasi.[/b][/color]"
             ),
         )
         info.add_widget(info_label)
@@ -749,7 +750,7 @@ class MaxdisRoot(BoxLayout):
                 activity,
                 "",
                 "TIMER MAXDIS",
-                "Running",
+                "Timer berjalan di latar belakang",
                 argument,
             )
             return True
@@ -902,11 +903,11 @@ class MaxdisRoot(BoxLayout):
             font_size=sp(14), color=hx("#475569"), halign="center", valign="top",
         ))
         continue_button = RBtn(
-            text="LANJUTKAN TIMER", size_hint_y=None, height=dp(48),
+            text="BATAL - LANJUTKAN TIMER", size_hint_y=None, height=dp(48),
             fill=hx("#eef2f7"), color=hx("#334155"), font_size=sp(14),
         )
         reset_button = RBtn(
-            text="OKE - RESET", size_hint_y=None, height=dp(48),
+            text="OKE - RESET LORONG", size_hint_y=None, height=dp(48),
             fill=hx("#e51b23"), color=(1, 1, 1, 1), font_size=sp(14),
         )
         continue_button.bind(
@@ -1070,7 +1071,7 @@ class MaxdisRoot(BoxLayout):
         self.card.add_widget(self.msg_box)
 
         self.btn_next = RBtn(
-            text="BERIKUTNYA", size_hint_y=None, height=0, opacity=0,
+            text="LANJUT BERIKUTNYA", size_hint_y=None, height=0, opacity=0,
             disabled=True, radius=dp(26), fill=hx("#e51b23"),
             color=(1, 1, 1, 1), font_size=sp(15),
         )
@@ -1164,7 +1165,7 @@ class MaxdisRoot(BoxLayout):
         qty = to_int(inp.text.strip()) if inp.text.strip() else None
         if qty is None or not valid_qty(qty):
             self.alert(
-                "if qty None or not valid_qty(qty):self.alertPeringatan",
+                "Peringatan",
                 "Masukkan Qty berupa bilangan bulat positif. Angka desimal, nol, "
                 "dan nilai terlalu besar tidak diperbolehkan.",
             )
@@ -1303,7 +1304,7 @@ class MaxdisRoot(BoxLayout):
         self.release_sound()
         sound = SoundLoader.load(ALARM_PATH)
         if sound is None:
-            self.msg_lbl.text = "WAKTU HABIS: load(ALARM_PATH) notifikasi.mp3 tidak dapat dimuat."
+            self.msg_lbl.text = "WAKTU HABIS: notifikasi.mp3 tidak dapat dimuat."
             # Pada Android service adalah pemutar utama. Jangan mematikan service
             # hanya karena fallback SoundLoader pada proses UI gagal.
             if platform != "android":
