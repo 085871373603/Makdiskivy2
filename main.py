@@ -3,6 +3,13 @@
 
 Versi dasar UI/alur enam lorong dipertahankan. Pada Android, timer, alarm,
 notifikasi persisten, dan wake lock dijalankan oleh services/timer_service.py.
+
+Fitur tambahan:
+- Tombol BATALKAN TIMER hanya tampil saat timer berjalan.
+- Pembatalan meminta konfirmasi terlebih dahulu.
+- Timer dan foreground service tetap berjalan selama popup konfirmasi terbuka.
+- Tombol CANCEL menutup popup tanpa mengubah timer.
+- Tombol YA membatalkan dan mereset lorong aktif saja.
 """
 import json
 import math
@@ -121,9 +128,9 @@ def get_shift(ts):
         return "SHIFT 3"
     if 9 <= hour < 16:
         return "SHIFT 1"
-    if 21 <= hour < 24:
+    if 21 <= hour < 23:
         return "SHIFT 2"
-    return "DI LUAR SHIFT"
+    return "[b]NULL[/b]"
 
 
 def valid_qty(value):
@@ -431,8 +438,8 @@ class Ring(FloatLayout):
             pos_hint={"center_x": 0.5, "center_y": 0.56},
         )
         self.cap_lbl = Label(
-            text="SISA WAKTU", font_size=sp(11), bold=True, color=hx("#9ca3af"),
-            size_hint=(1, None), height=dp(20),
+            text="SISA WAKTOS", font_size=sp(20), bold=True, color=hx("#9ca3af"),
+            size_hint=(1, 0), height=dp(20),
             pos_hint={"center_x": 0.5, "center_y": 0.33},
         )
         self.add_widget(self.time_lbl)
@@ -551,13 +558,13 @@ class MaxdisRoot(BoxLayout):
         )
         self.btn_menu = RBtn(
             text="MENU", size_hint=(None, 1), width=dp(64), fill=[1, 1, 1, 1],
-            color=hx("#555555"), font_size=sp(14),
+            color=hx("#555555"), font_size=sp(20),
         )
         self.btn_menu.bind(on_release=self.on_menu)
-        title = Lbl(text="TIMER", bold=True, font_size=sp(20))
+        title = Lbl(text="TIMER", bold=True, font_size=sp(30))
         self.btn_timer = RBtn(
             text="SET", size_hint=(None, 1), width=dp(74), fill=hx("#e51b23"),
-            color=(1, 1, 1, 1), font_size=sp(13), radius=dp(5),
+            color=(1, 1, 1, 1), font_size=sp(20), radius=dp(5),
         )
         self.btn_timer.bind(on_release=self.on_timer_header)
         header.add_widget(self.btn_menu)
@@ -583,8 +590,7 @@ class MaxdisRoot(BoxLayout):
             markup=True, halign="center", font_size=sp(13),
             text=(
                 "[b]Isi Qty lalu tekan ENTER untuk mulai.[/b]\n"
-                "[color=ff0000][b]color=ff0000][b]]MENUTUP APLIKASI SAAT TIMER BERJALAN "
-                "MUNGKIN AKAN MENGHENTIKAN SERVICE TIMER.[//b][/b][/color]"
+                "[color=ff0000][b]Menutup aplikasi saat timer berjalan mungkin akan menghentikan service timer.[/b][/color]"
             ),
         )
         info.add_widget(info_label)
@@ -601,14 +607,14 @@ class MaxdisRoot(BoxLayout):
             padding=[dp(15), 0], bg=hx("#e51b23"),
         )
         list_header.add_widget(Lbl(
-            text="Detail Lorong", bold=True, color=(1, 1, 1, 1), font_size=sp(14)
+            text="Detail Lorong", bold=True, color=(1, 1, 1, 1), font_size=sp(17)
         ))
         list_header.add_widget(Lbl(
-            text="Qty", bold=True, color=(1, 1, 1, 1), font_size=sp(14),
+            text="Qty", bold=True, color=(1, 1, 1, 1), font_size=sp(17),
             halign="center", size_hint_x=None, width=dp(80),
         ))
         list_header.add_widget(Lbl(
-            text="Status", bold=True, color=(1, 1, 1, 1), font_size=sp(14),
+            text="Status", bold=True, color=(1, 1, 1, 1), font_size=sp(17),
             halign="right", size_hint_x=None, width=dp(50),
         ))
         container.add_widget(list_header)
@@ -902,11 +908,11 @@ class MaxdisRoot(BoxLayout):
             font_size=sp(14), color=hx("#475569"), halign="center", valign="top",
         ))
         continue_button = RBtn(
-            text="BATAL [LANJUTKAN]", size_hint_y=None, height=dp(48),
+            text="CANCEL", size_hint_y=None, height=dp(48),
             fill=hx("#eef2f7"), color=hx("#334155"), font_size=sp(14),
         )
         reset_button = RBtn(
-            text="OKE [RESET]", size_hint_y=None, height=dp(48),
+            text="OKE", size_hint_y=None, height=dp(48),
             fill=hx("#e51b23"), color=(1, 1, 1, 1), font_size=sp(14),
         )
         continue_button.bind(
@@ -969,6 +975,7 @@ class MaxdisRoot(BoxLayout):
         self.qty_lbl.text = "QTY %d" % qty
         self.set_alarm_style(False)
         self.set_next_visible(False)
+        self.set_cancel_visible(True)
         self.set_anim_visible(end > now_ms())
         self.show_timer_modal()
         if end > now_ms():
@@ -996,9 +1003,10 @@ class MaxdisRoot(BoxLayout):
         self.qty_lbl.text = "QTY %d" % self.cur_qty
         self.ring.time_lbl.text = "00:00"
         self.ring.progress = 1.0
-        self.msg_lbl.text = "WAKTU HABIS! Lorong sudah tercatat selesai."
+        self.msg_lbl.text = "WAKTU HABIS!"
         self.set_anim_visible(False)
         self.set_next_visible(True)
+        self.set_cancel_visible(False)
         self.set_alarm_style(True)
         self.show_timer_modal()
         record = self.find_record(index)
@@ -1047,7 +1055,7 @@ class MaxdisRoot(BoxLayout):
             halign="center", size_hint_y=None, height=dp(40),
         )
         self.sub_lbl = Lbl(
-            text="Sedang mengerjakan...", font_size=sp(14), color=hx("#6b7280"),
+            text="Mengerjakan...", font_size=sp(20), color=hx("#6b7280"),
             halign="center", size_hint_y=None, height=dp(24),
         )
         self.card.add_widget(self.title_lbl)
@@ -1063,23 +1071,32 @@ class MaxdisRoot(BoxLayout):
             padding=[dp(14), dp(6)], bg=[1, 1, 1, 0.9], radius=dp(14),
         )
         self.msg_lbl = Lbl(
-            text="Waktu berjalan.", bold=True, font_size=sp(15),
+            text="Waktu berjalan.", bold=True, font_size=sp(20),
             color=hx("#4b5563"), halign="center",
         )
         self.msg_box.add_widget(self.msg_lbl)
         self.card.add_widget(self.msg_box)
 
+        # Tombol pembatalan hanya tampil selama timer aktif.
+        self.btn_cancel = RBtn(
+            text="RESET", size_hint_y=None, height=0, opacity=0,
+            disabled=True, radius=dp(15), fill=hx("#ff0000"),
+            color=hx("#ffffff"), font_size=sp(20),
+        )
+        self.btn_cancel.bind(on_release=self.confirm_cancel_timer)
+        self.card.add_widget(self.btn_cancel)
+
         self.btn_next = RBtn(
-            text="LANJUT BERIKUTNYA", size_hint_y=None, height=0, opacity=0,
-            disabled=True, radius=dp(26), fill=hx("#e51b23"),
-            color=(1, 1, 1, 1), font_size=sp(15),
+            text="LANJUT", size_hint_y=None, height=0, opacity=0,
+            disabled=True, radius=dp(15), fill=hx("#008000"),
+            color=(1, 1, 1, 1), font_size=sp(20),
         )
         self.btn_next.bind(on_release=self.finish_lorong)
         self.card.add_widget(self.btn_next)
         self.timer_modal.add_widget(self.card)
 
     def show_timer_modal(self):
-        self.card.height = min(dp(620), Window.height * 0.94)
+        self.card.height = min(dp(640), Window.height * 0.94)
         if not self.timer_shown:
             self.timer_shown = True
             self.timer_modal.open(animation=False)
@@ -1087,6 +1104,7 @@ class MaxdisRoot(BoxLayout):
     def hide_timer_modal(self):
         self.set_alarm_style(False)
         self.stop_anim()
+        self.set_cancel_visible(False)
         if self.timer_shown:
             self.timer_shown = False
             self.timer_modal.dismiss(animation=False)
@@ -1100,6 +1118,124 @@ class MaxdisRoot(BoxLayout):
         self.btn_next.height = dp(52) if visible else 0
         self.btn_next.opacity = 1 if visible else 0
         self.btn_next.disabled = not visible
+
+    def set_cancel_visible(self, visible):
+        """Tampilkan tombol cancel hanya ketika timer sedang berjalan."""
+        self.btn_cancel.height = dp(44) if visible else 0
+        self.btn_cancel.opacity = 1 if visible else 0
+        self.btn_cancel.disabled = not visible
+
+    # ----------------------------- Konfirmasi dan pembatalan timer
+    def confirm_cancel_timer(self, *args):
+        """Buka popup konfirmasi tanpa menghentikan timer atau service."""
+        if not self.is_running:
+            return
+
+        modal = self._modal(auto_dismiss=False)
+        card = Box(
+            orientation="vertical", size_hint=(0.88, None), height=dp(235),
+            padding=dp(20), spacing=dp(12), bg=[1, 1, 1, 1], radius=dp(18),
+        )
+        card.add_widget(Lbl(
+            text="card.add_widget(Lbl(text='WARNING!')", bold=True, font_size=sp(20),
+            color=hx("#e51b23"), halign="center",
+            size_hint_y=None, height=dp(32),
+        ))
+
+        lorong = LORONG[self.cur][1]
+        card.add_widget(Lbl(
+            text=(
+                "Batalkan timer %s?"
+            ) % lorong,
+            font_size=sp(20), color=hx("#475569"),
+            halign="center", valign="middle",
+        ))
+
+        buttons = BoxLayout(
+            orientation="horizontal", size_hint_y=None,
+            height=dp(48), spacing=dp(12),
+        )
+        cancel_button = RBtn(
+            text="CANCEL", fill=hx("#e5e7eb"),
+            color=hx("#374151"), font_size=sp(14),
+        )
+        yes_button = RBtn(
+            text="YA", fill=hx("#e51b23"),
+            color=(1, 1, 1, 1), font_size=sp(14),
+        )
+        cancel_button.bind(on_release=lambda *a: modal.dismiss(animation=False))
+        yes_button.bind(
+            on_release=lambda *a: self.confirmed_cancel_timer(modal)
+        )
+        buttons.add_widget(cancel_button)
+        buttons.add_widget(yes_button)
+        card.add_widget(buttons)
+        modal.add_widget(card)
+        modal.open(animation=False)
+
+    def confirmed_cancel_timer(self, modal):
+        """Tutup konfirmasi, lalu batalkan hanya jika timer belum berakhir."""
+        modal.dismiss(animation=False)
+        self.cancel_active_timer()
+
+    def cancel_active_timer(self):
+        """Batalkan timer dan reset lorong aktif; lorong sebelumnya tetap utuh."""
+        if not self.is_running:
+            # Timer mungkin selesai ketika popup konfirmasi masih terbuka.
+            self.alert(
+                "Timer sudah selesai",
+                "Waktu telah habis sebelum pembatalan dikonfirmasi. "
+            )
+            return
+
+        # Lindungi kondisi batas: jangan membatalkan timer yang sebenarnya telah habis.
+        if now_ms() >= self.t_end:
+            self.finish_timer()
+            self.alert(
+                "Timer sudah selesai",
+                "Waktu telah habis. Lorong tetap tercatat selesai.",
+            )
+            return
+
+        index = self.cur
+
+        # Hentikan timer UI dan animasi.
+        self.is_running = False
+        self.stop_timer_loop()
+        self.stop_anim()
+
+        # Hentikan alarm/service Android dan lepaskan wake lock.
+        self.stop_alarm(stop_service=True)
+        self.keep_awake(False)
+
+        # Hapus status timer yang sedang berjalan.
+        self.store.remove("timer")
+
+        # Reset hanya lorong aktif. Data lorong yang telah selesai tidak diubah.
+        self.qty_history[index] = None
+        self.completed[index] = False
+        self.records = [
+            record for record in self.records
+            if record.get("index") != index
+        ]
+
+        # Jika lorong pertama dibatalkan dan belum ada hasil sebelumnya,
+        # mulai ulang pencatatan sesi dari awal.
+        if index == 0 and not self.records:
+            self.session_start = 0
+
+        self.cur_qty = 0
+        self.total_s = 0
+        self.t_start = 0
+        self.t_end = 0
+
+        self.set_cancel_visible(False)
+        self.set_next_visible(False)
+        self.set_anim_visible(False)
+        self.hide_timer_modal()
+        self.save_session()
+        self.render_list()
+        Clock.schedule_once(self.focus_current_input, 0.15)
 
     def start_anim(self):
         if self.anim_ev is None:
@@ -1164,7 +1300,7 @@ class MaxdisRoot(BoxLayout):
         qty = to_int(inp.text.strip()) if inp.text.strip() else None
         if qty is None or not valid_qty(qty):
             self.alert(
-                "return.qty=to_int(inp.text.strip()) if inp.text.strip()else NonePeringatan",
+                "return qty=to_int(inp.text())Peringatan",
                 "Masukkan Qty berupa bilangan bulat positif. Angka desimal, nol, "
                 "dan nilai terlalu besar tidak diperbolehkan.",
             )
@@ -1211,6 +1347,7 @@ class MaxdisRoot(BoxLayout):
         self.set_alarm_style(False)
         self.set_anim_visible(True)
         self.set_next_visible(False)
+        self.set_cancel_visible(True)
         self.show_timer_modal()
         self.start_anim()
         self.update_display()
@@ -1272,6 +1409,7 @@ class MaxdisRoot(BoxLayout):
         self.msg_lbl.text = "WAKTU HABIS!"
         self.set_anim_visible(False)
         self.stop_anim()
+        self.set_cancel_visible(False)
         self.set_next_visible(True)
         self.set_alarm_style(True)
         self.render_list()
@@ -1303,7 +1441,7 @@ class MaxdisRoot(BoxLayout):
         self.release_sound()
         sound = SoundLoader.load(ALARM_PATH)
         if sound is None:
-            self.msg_lbl.text = "self.release_sound() SoundLoader.load(ALARM_PATH)WAKTU HABIS: notifikasi.mp3 tidak dapat dimuat."
+            self.msg_lbl.text = "WAKTU HABIS: notifikasi.mp3 tidak dapat dimuat."
             # Pada Android service adalah pemutar utama. Jangan mematikan service
             # hanya karena fallback SoundLoader pada proses UI gagal.
             if platform != "android":
@@ -1446,8 +1584,8 @@ class MaxdisRoot(BoxLayout):
             return 0.0, "good", "DATA WAKTU BELUM CUKUP"
         percentage = gap / actual * 100.0
         if percentage > 10:
-            return percentage, "slow", "LAMBAT&"
-        return percentage, "good", "MANTAP@"
+            return percentage, "slow", "LAMBAT"
+        return percentage, "good", "MANTAP"
 
     def show_result_popup(self):
         records = self.ordered_records()
@@ -1489,7 +1627,7 @@ class MaxdisRoot(BoxLayout):
             halign="center", size_hint_y=None, height=dp(30),
         ))
         content.add_widget(Lbl(
-            text="Pengerjaan", font_size=sp(14), color=hx("#64748b"),
+            text="%%%", font_size=sp(14), color=hx("#64748b"),
             halign="center", size_hint_y=None, height=dp(22),
         ))
         good = kind == "good"
@@ -1537,7 +1675,8 @@ class MaxdisRoot(BoxLayout):
         content.add_widget(result_card("Waktu Selesai", format_datetime(last_finish)))
         note = Box(size_hint_y=None, height=dp(44), bg=hx("#f1f5f9"), radius=dp(11))
         note.add_widget(Lbl(
-            text="___", font_size=sp(12), color=hx("#475569"), halign="center"
+            text="¤¤¤.",
+            font_size=sp(12), color=hx("#475569"), halign="center"
         ))
         content.add_widget(note)
         done_button = RBtn(
@@ -1561,6 +1700,7 @@ class MaxdisRoot(BoxLayout):
         self.keep_awake(False)
         self.hide_timer_modal()
         self.set_next_visible(False)
+        self.set_cancel_visible(False)
         self.cur += 1
         self.save_session()
 
@@ -1587,6 +1727,7 @@ class MaxdisRoot(BoxLayout):
         self.write_service_control("stop")
         self.hide_timer_modal()
         self.set_next_visible(False)
+        self.set_cancel_visible(False)
         self.render_list()
         Clock.schedule_once(self.focus_current_input, 0.15)
 
@@ -1613,7 +1754,7 @@ class MaxdisRoot(BoxLayout):
 
     # ----------------------------- Tutorial (coach)
     COACH = [
-        "Tombol MENU digunakan untuk membuka navigasi aplikasi lainnya.",
+        "WELCOME","Tombol MENU digunakan untuk membuka navigasi aplikasi lainnya.",
         "Masukkan QTY barang di kolom yang aktif, lalu tekan ENTER untuk memulai timer.",
     ]
 
