@@ -1,17 +1,16 @@
 # -*- coding: utf-8 -*-
-"""TIMER MAXDIS - Android foreground service.
+"""TIMER MAXDIS - Android foreground timer + daily schedule service.
 
-Fungsi:
-- Membaca file kontrol dari aplikasi Kivy.
-- Menampilkan notifikasi foreground persisten.
-- Menampilkan dua kondisi notifikasi: timer aktif dan standby.
-- Menggunakan nuansa biru Windows XP/.NET dengan angka timer hijau.
-- Menjaga CPU tetap aktif hanya saat timer/alarm berjalan.
-- Memutar notifikasi.mp3 berulang ketika waktu habis.
+Responsibilities:
+- Keep the active countdown and timer-finished alarm running in background.
+- Check four user-configurable daily alarm times.
+- Reset all six lorong histories once for each scheduled alarm occurrence.
+- Repeat scheduled warning audio until the user acknowledges it in the Kivy UI.
+- Keep a persistent foreground-service notification visible.
 
-Catatan:
-Warna latar notifikasi menggunakan API colorized Android. Tampilan akhir
-masih mengikuti implementasi System UI pada perangkat masing-masing.
+The service uses the Android device's local timezone. A PARTIAL_WAKE_LOCK is
+held while this scheduler service is alive so its polling loop can still run
+when the display is off. This improves punctuality but increases battery use.
 """
 
 import json
@@ -22,206 +21,177 @@ import traceback
 from jnius import autoclass
 
 
-# -----------------------------------------------------------------------------
-# KONFIGURASI
-# -----------------------------------------------------------------------------
-POLL_SECONDS = 0.25
+POLL_SECONDS = 1.0
 ALARM_GAP_SECONDS = 5.0
 NOTIFICATION_ID = 1
-CHANNEL_ID = "timer_maxdis_foreground"
-
-NOTIFICATION_TITLE = "TIMERMAXDIS RUNNING"
-
-# Palet biru Windows XP Luna / Microsoft .NET-inspired.
-# Android memakai satu warna dasar, bukan gradient atau custom Windows skin.
-ACTIVE_BACKGROUND = "#245EDB"
-STANDBY_BACKGROUND = "#315F86"
-
-# Hijau terang untuk angka countdown.
-TIMER_GREEN = "#7CFC00"
+CHANNEL_SERVICE = "timer_maxdis_service_v4"
+CHANNEL_ALARM = "timer_maxdis_alarm_v4"
+DEFAULT_SCHEDULE_TIMES = ["02:00", "09:00", "14:00", "20:00"]
 
 
 # -----------------------------------------------------------------------------
-# UTILITAS FILE DAN WAKTU
+# FILE HELPERS
 # -----------------------------------------------------------------------------
 def read_json(path):
-    """Baca file kontrol JSON; kembalikan dict kosong jika gagal."""
+    if not path:
+        return {}
     try:
-        with open(path, "r", encoding="utf-8") as file_handle:
-            value = json.load(file_handle)
+        with open(path, "r", encoding="utf-8") as handle:
+            value = json.load(handle)
         return value if isinstance(value, dict) else {}
     except (OSError, ValueError, TypeError):
         return {}
 
 
+def write_json(path, data):
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    temp_path = path + ".tmp"
+    with open(temp_path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False)
+        handle.flush()
+        try:
+            os.fsync(handle.fileno())
+        except OSError:
+            pass
+    os.replace(temp_path, path)
+
+
+def sanitize_schedule_times(values):
+    """Return exactly four distinct valid HH:MM values."""
+    if not isinstance(values, list):
+        return list(DEFAULT_SCHEDULE_TIMES)
+
+    result = []
+    for raw in values:
+        value = str(raw).strip()
+        if len(value) != 5 or value[2] != ":":
+            continue
+        try:
+            hour_text, minute_text = value.split(":")
+            hour = int(hour_text)
+            minute = int(minute_text)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= hour <= 23 and 0 <= minute <= 59:
+            normalized = "%02d:%02d" % (hour, minute)
+            if normalized not in result:
+                result.append(normalized)
+
+    if len(result) != 4:
+        return list(DEFAULT_SCHEDULE_TIMES)
+    return sorted(result)
+
+
 def mmss(milliseconds):
-    """Konversi sisa milidetik menjadi format MM:SS."""
     seconds = max(0, int((milliseconds + 999) // 1000))
     return "%02d:%02d" % (seconds // 60, seconds % 60)
 
 
-# -----------------------------------------------------------------------------
-# FORMAT TEKS NOTIFIKASI
-# -----------------------------------------------------------------------------
-def make_green_timer_text(timer_value):
-    """Warnai hanya bagian angka timer dengan hijau."""
-    prefix = "SEDANG MENGERJAKAN | "
-    full_text = prefix + str(timer_value)
+def reset_timer_history(state_path):
+    """Atomically reset all six visible quantities and all session records."""
+    if not state_path:
+        raise ValueError("state_path tidak tersedia")
 
-    try:
-        SpannableString = autoclass("android.text.SpannableString")
-        ForegroundColorSpan = autoclass(
-            "android.text.style.ForegroundColorSpan"
-        )
-        Spanned = autoclass("android.text.Spanned")
-        Color = autoclass("android.graphics.Color")
-
-        spannable = SpannableString(full_text)
-        green = Color.parseColor(TIMER_GREEN)
-        color_span = ForegroundColorSpan(green)
-
-        spannable.setSpan(
-            color_span,
-            len(prefix),
-            len(full_text),
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-        )
-        return spannable
-
-    except Exception:
-        # Notifikasi tetap tampil jika pemformatan warna tidak didukung.
-        traceback.print_exc()
-        return full_text
+    state = read_json(state_path)
+    state.pop("timer", None)
+    state["session"] = {
+        "index": 0,
+        "qtyHistory": [0] * 6,
+        "completedLorong": [False] * 6,
+        "sessionStartTimestampMs": 0,
+        "sessionRecords": [],
+    }
+    write_json(state_path, state)
 
 
 # -----------------------------------------------------------------------------
-# NOTIFIKASI ANDROID
+# ANDROID NOTIFICATION
 # -----------------------------------------------------------------------------
-def build_notification(service, state, timer_value=None):
-    """Buat/perbarui notifikasi foreground TIMER MAXDIS."""
+def build_notification(service, status, content_text):
     BuildVersion = autoclass("android.os.Build$VERSION")
     sdk = int(BuildVersion.SDK_INT)
 
     Context = autoclass("android.content.Context")
     Notification = autoclass("android.app.Notification")
-    NotificationBuilder = autoclass(
-        "android.app.Notification$Builder"
-    )
-    NotificationManager = autoclass(
-        "android.app.NotificationManager"
-    )
+    NotificationBuilder = autoclass("android.app.Notification$Builder")
+    NotificationManager = autoclass("android.app.NotificationManager")
     PendingIntent = autoclass("android.app.PendingIntent")
     Intent = autoclass("android.content.Intent")
     PythonActivity = autoclass("org.kivy.android.PythonActivity")
-    Color = autoclass("android.graphics.Color")
 
-    context = service.getApplicationContext()
-    manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
+    manager = service.getSystemService(Context.NOTIFICATION_SERVICE)
+    is_alarm = status in ("scheduled_alarm", "timer_alarm")
+    channel_id = CHANNEL_ALARM if is_alarm else CHANNEL_SERVICE
 
-    # Notification Channel untuk Android 8.0/API 26 ke atas.
     if sdk >= 26:
-        NotificationChannel = autoclass(
-            "android.app.NotificationChannel"
+        NotificationChannel = autoclass("android.app.NotificationChannel")
+        importance = (
+            NotificationManager.IMPORTANCE_HIGH
+            if is_alarm
+            else NotificationManager.IMPORTANCE_LOW
         )
         channel = NotificationChannel(
-            CHANNEL_ID,
-            "TIMER MAXDIS",
-            NotificationManager.IMPORTANCE_LOW,
+            channel_id,
+            "TIMER MAXDIS - Alarm" if is_alarm else "TIMER MAXDIS - Status",
+            importance,
         )
         channel.setDescription(
-            "Status TIMER MAXDIS saat timer atau sesi aktif"
+            "Peringatan alarm TIMER MAXDIS" if is_alarm
+            else "Status timer dan scheduler TIMER MAXDIS"
         )
         manager.createNotificationChannel(channel)
-        builder = NotificationBuilder(context, CHANNEL_ID)
+        builder = NotificationBuilder(service, channel_id)
     else:
-        builder = NotificationBuilder(context)
-        builder.setPriority(Notification.PRIORITY_LOW)
+        builder = NotificationBuilder(service)
+        builder.setPriority(
+            Notification.PRIORITY_HIGH if is_alarm else Notification.PRIORITY_LOW
+        )
 
-    # Ketika notifikasi ditekan, buka kembali aplikasi Kivy.
-    intent = Intent(context, PythonActivity)
+    intent = Intent(service, PythonActivity)
     intent.setFlags(
-        Intent.FLAG_ACTIVITY_CLEAR_TOP
-        | Intent.FLAG_ACTIVITY_SINGLE_TOP
+        Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP
     )
-
-    pending_flags = PendingIntent.FLAG_UPDATE_CURRENT
+    flags = PendingIntent.FLAG_UPDATE_CURRENT
     if sdk >= 23:
-        pending_flags |= PendingIntent.FLAG_IMMUTABLE
+        flags |= PendingIntent.FLAG_IMMUTABLE
+    pending = PendingIntent.getActivity(service, 0, intent, flags)
 
-    pending_intent = PendingIntent.getActivity(
-        context,
-        0,
-        intent,
-        pending_flags,
-    )
-
-    # Small icon aplikasi.
-    icon_id = int(context.getApplicationInfo().icon)
+    icon_id = int(service.getApplicationInfo().icon)
     builder.setSmallIcon(icon_id)
-
-    # Judul tetap sama di kedua kondisi.
-    builder.setContentTitle(NOTIFICATION_TITLE)
-
-    if state == "standby":
-        content_text = "MENUNGGU PENGERJAAN BERIKUTNYA"
-        background_hex = STANDBY_BACKGROUND
-    else:
-        if timer_value is None:
-            timer_value = "00:00"
-        content_text = make_green_timer_text(timer_value)
-        background_hex = ACTIVE_BACKGROUND
-
-    builder.setContentText(content_text)
-    builder.setContentIntent(pending_intent)
-
-    # Tandai sebagai notifikasi proses yang sedang berlangsung.
+    builder.setContentTitle("TIMER MAXDIS")
+    builder.setContentText(str(content_text))
+    builder.setContentIntent(pending)
     builder.setOngoing(True)
     builder.setAutoCancel(False)
     builder.setOnlyAlertOnce(True)
-    builder.setCategory(Notification.CATEGORY_SERVICE)
-
-    # Tema biru Windows XP/.NET-inspired.
-    # setColorized tersedia mulai Android 8.0/API 26.
-    if sdk >= 21:
-        builder.setColor(Color.parseColor(background_hex))
-
-    if sdk >= 26:
-        builder.setColorized(True)
-
-    notification = builder.build()
-
-    # Mencegah Clear All menghapus notifikasi jika Android/System UI
-    # menghormati FLAG_NO_CLEAR. Android 14+ tetap dapat mengizinkan
-    # swipe individual pada foreground notification ketika perangkat
-    # terbuka; hal ini dikendalikan oleh sistem operasi.
-    notification.flags = (
-        int(notification.flags)
-        | int(Notification.FLAG_NO_CLEAR)
+    builder.setCategory(
+        Notification.CATEGORY_ALARM if is_alarm else Notification.CATEGORY_SERVICE
     )
 
-    # Satu ID yang sama memperbarui foreground notification yang aktif.
+    notification = builder.build()
+    notification.flags = (
+        int(notification.flags) | int(Notification.FLAG_NO_CLEAR)
+    )
     service.startForeground(NOTIFICATION_ID, notification)
 
 
 # -----------------------------------------------------------------------------
-# PEMUTAR AUDIO ALARM
+# AUDIO PLAYER
 # -----------------------------------------------------------------------------
 def release_player(player):
-    """Hentikan dan lepaskan MediaPlayer dengan aman."""
     if player is None:
         return
-
     try:
         if player.isPlaying():
             player.stop()
     except Exception:
         pass
-
     try:
         player.reset()
     except Exception:
         pass
-
     try:
         player.release()
     except Exception:
@@ -229,7 +199,6 @@ def release_player(player):
 
 
 def play_clip(alarm_path):
-    """Putar satu kali notifikasi.mp3; pengulangan diatur oleh loop service."""
     if not alarm_path or not os.path.isfile(alarm_path):
         raise FileNotFoundError(
             "File notifikasi.mp3 tidak ditemukan: %s" % alarm_path
@@ -237,13 +206,12 @@ def play_clip(alarm_path):
 
     MediaPlayer = autoclass("android.media.MediaPlayer")
     AudioManager = autoclass("android.media.AudioManager")
-
     player = MediaPlayer()
     try:
         player.setAudioStreamType(AudioManager.STREAM_ALARM)
         player.setDataSource(alarm_path)
-        player.prepare()
         player.setLooping(False)
+        player.prepare()
         player.start()
         return player
     except Exception:
@@ -252,155 +220,212 @@ def play_clip(alarm_path):
 
 
 # -----------------------------------------------------------------------------
-# FOREGROUND SERVICE LOOP
+# MAIN SERVICE LOOP
 # -----------------------------------------------------------------------------
 def run_service():
-    raw_arg = os.environ.get("PYTHON_SERVICE_ARGUMENT", "")
+    raw_argument = os.environ.get("PYTHON_SERVICE_ARGUMENT", "")
     try:
-        config = json.loads(raw_arg) if raw_arg else {}
+        config = json.loads(raw_argument) if raw_argument else {}
     except (ValueError, TypeError):
         config = {}
 
     control_path = config.get("control_path")
     alarm_path = config.get("alarm_path")
+    state_path = config.get("state_path")
 
     if not control_path:
-        print("TIMER MAXDIS service: control_path tidak diberikan")
+        print("TIMER MAXDIS: control_path tidak tersedia", flush=True)
         return
 
-    PythonService = autoclass(
-        "org.kivy.android.PythonService"
+    if not state_path:
+        state_path = os.path.join(os.path.dirname(control_path), "state.json")
+
+    event_path = config.get("event_path") or os.path.join(
+        os.path.dirname(control_path), "schedule_event.json"
     )
-    service = PythonService.mService
+    schedule_state_path = os.path.join(
+        os.path.dirname(control_path), "schedule_state.json"
+    )
 
+    PythonService = autoclass("org.kivy.android.PythonService")
+    service = PythonService.mService
     if service is None:
-        print("TIMER MAXDIS service: PythonService.mService None")
+        print("TIMER MAXDIS: PythonService.mService None", flush=True)
         return
+
+    try:
+        service.setAutoRestartService(True)
+    except Exception as exc:
+        print("TIMER MAXDIS: AutoRestartService:", exc, flush=True)
 
     Context = autoclass("android.content.Context")
     PowerManager = autoclass("android.os.PowerManager")
     power_manager = service.getSystemService(Context.POWER_SERVICE)
-
     wake_lock = power_manager.newWakeLock(
         PowerManager.PARTIAL_WAKE_LOCK,
-        "TIMERMAXDIS:BackgroundTimer",
+        "TIMERMAXDIS:DailyScheduleService",
     )
     wake_lock.setReferenceCounted(False)
 
-    def acquire_wake_lock():
-        try:
-            if not wake_lock.isHeld():
-                wake_lock.acquire()
-        except Exception:
-            traceback.print_exc()
-
-    def release_wake_lock():
-        try:
-            if wake_lock.isHeld():
-                wake_lock.release()
-        except Exception:
-            traceback.print_exc()
-
     player = None
     next_alarm_at = 0.0
-    alarm_active = False
-    last_notification = None
-    active_signature = None
+    previous_alarm_active = False
+    last_notification_key = None
+    fired_state = read_json(schedule_state_path)
+    fired_events = fired_state.get("fired_events", {})
+    if not isinstance(fired_events, dict):
+        fired_events = {}
+
+    print("TIMER MAXDIS: schedule service started", flush=True)
 
     try:
+        # This lock intentionally keeps the CPU awake for punctual schedule checks.
+        # It does not keep the display on.
+        wake_lock.acquire()
+
         while True:
             control = read_json(control_path)
-            mode = str(control.get("mode", "stop")).lower()
-
-            # Stop service hanya jika aplikasi menulis stop/shutdown.
+            mode = str(control.get("mode", "schedule")).lower()
+            # Legacy stop commands must not kill the daily scheduler.
             if mode in ("stop", "", "shutdown"):
-                break
+                mode = "schedule"
 
-            index = control.get("index", "?")
-            end_ms = control.get("end", 0)
-            try:
-                end_ms = int(float(end_ms))
-            except (TypeError, ValueError, OverflowError):
-                end_ms = 0
-
-            # Reset alarm jika lorong/status/end-time berubah.
-            signature = (mode, str(index), end_ms)
-            if signature != active_signature:
-                release_player(player)
-                player = None
-                alarm_active = False
-                next_alarm_at = 0.0
-                active_signature = signature
-
-            notification_state = None
-            timer_display = None
+            schedule_times = sanitize_schedule_times(
+                control.get("schedule_times", DEFAULT_SCHEDULE_TIMES)
+            )
+            ack_schedule_id = str(control.get("ack_schedule_id", ""))
 
             # ---------------------------------------------------------
-            # KONDISI 1: TIMER BERJALAN / WAKTU HABIS
+            # DAILY SCHEDULE CHECK (device local time)
             # ---------------------------------------------------------
-            if mode == "timer" and end_ms > 0:
-                acquire_wake_lock()
+            now_struct = time.localtime()
+            today = time.strftime("%Y-%m-%d", now_struct)
+            current_hm = time.strftime("%H:%M", now_struct)
+            event = read_json(event_path)
+            event_id = str(event.get("event_id", ""))
+            scheduled_alarm_active = bool(
+                event_id and event_id != ack_schedule_id
+            )
+
+            if not scheduled_alarm_active and current_hm in schedule_times:
+                occurrence_key = today + "|" + current_hm
+                if not fired_events.get(occurrence_key):
+                    new_event_id = today + "_" + current_hm.replace(":", "")
+
+                    # Jika service restart setelah alarm sudah diakui tetapi
+                    # sebelum catatan jadwal tersimpan, jangan bunyikan ulang.
+                    if new_event_id == ack_schedule_id:
+                        fired_events[occurrence_key] = new_event_id
+                        write_json(
+                            schedule_state_path,
+                            {"fired_events": fired_events},
+                        )
+                    else:
+                        print(
+                            "TIMER MAXDIS: scheduled alarm triggered:",
+                            current_hm,
+                            flush=True,
+                        )
+
+                        # Reset persistent state before notifying the UI.
+                        reset_timer_history(state_path)
+
+                        event = {
+                            "event_id": new_event_id,
+                            "date": today,
+                            "alarm_time": current_hm,
+                            "timestamp": int(time.time()),
+                        }
+                        write_json(event_path, event)
+
+                        fired_events[occurrence_key] = new_event_id
+                        # Keep the small history file bounded.
+                        if len(fired_events) > 40:
+                            keep_keys = sorted(fired_events.keys())[-40:]
+                            fired_events = {
+                                key: fired_events[key] for key in keep_keys
+                            }
+                        write_json(
+                            schedule_state_path,
+                            {"fired_events": fired_events},
+                        )
+
+                        event_id = new_event_id
+                        scheduled_alarm_active = True
+
+            # ---------------------------------------------------------
+            # DETERMINE CURRENT TIMER / ALARM MODE
+            # ---------------------------------------------------------
+            alarm_active = False
+            notification_status = "standby"
+            notification_text = "MENUNGGU JADWAL / PENGERJAAN"
+            notification_key = ("standby",)
+
+            if scheduled_alarm_active:
+                alarm_active = True
+                alarm_time = str(event.get("alarm_time", "--:--"))
+                notification_status = "scheduled_alarm"
+                notification_text = (
+                    "ALARM JADWAL " + alarm_time + " | RIWAYAT DIRESET"
+                )
+                notification_key = ("scheduled_alarm", event_id)
+
+            elif mode == "timer":
+                try:
+                    end_ms = int(float(control.get("end", 0)))
+                except (TypeError, ValueError, OverflowError):
+                    end_ms = 0
 
                 remaining = end_ms - int(time.time() * 1000)
-                notification_state = "active"
-
-                if remaining > 0:
-                    alarm_active = False
-                    timer_display = mmss(remaining)
+                if end_ms > 0 and remaining > 0:
+                    notification_status = "timer"
+                    timer_text = mmss(remaining)
+                    notification_text = "SEDANG MENGERJAKAN | " + timer_text
+                    notification_key = ("timer", timer_text)
                 else:
-                    if not alarm_active:
-                        alarm_active = True
-                        next_alarm_at = time.monotonic()
-                    timer_display = "00:00"
-
-                notification_key = ("active", timer_display)
-
-            # ---------------------------------------------------------
-            # KONDISI 1: ALARM AKTIF
-            # ---------------------------------------------------------
-            elif mode == "alarm":
-                acquire_wake_lock()
-
-                if not alarm_active:
                     alarm_active = True
-                    next_alarm_at = time.monotonic()
+                    notification_status = "timer_alarm"
+                    notification_text = "WAKTU TIMER HABIS"
+                    notification_key = ("timer_alarm",)
 
-                notification_state = "active"
-                timer_display = "00:00"
-                notification_key = ("active", timer_display)
+            elif mode == "alarm":
+                alarm_active = True
+                notification_status = "timer_alarm"
+                notification_text = "WAKTU TIMER HABIS"
+                notification_key = ("timer_alarm",)
 
-            # ---------------------------------------------------------
-            # KONDISI 2: STANDBY / MENUNGGU
-            # ---------------------------------------------------------
-            elif mode == "standby":
-                release_player(player)
-                player = None
-                alarm_active = False
-                release_wake_lock()
-
-                notification_state = "standby"
+            elif mode in ("standby", "schedule"):
+                notification_status = "standby"
+                notification_text = "MENUNGGU PENGERJAAN / JADWAL"
                 notification_key = ("standby",)
 
             else:
-                # Mode tidak dikenal: hentikan service dengan aman.
-                break
+                # Unknown commands are handled safely as scheduler standby.
+                notification_status = "standby"
+                notification_text = "MENUNGGU JADWAL"
+                notification_key = ("standby",)
 
-            # Perbarui notifikasi hanya ketika teks/status berubah.
-            if notification_key != last_notification:
+            # ---------------------------------------------------------
+            # UPDATE FOREGROUND NOTIFICATION
+            # ---------------------------------------------------------
+            if notification_key != last_notification_key:
                 try:
                     build_notification(
                         service,
-                        notification_state,
-                        timer_display,
+                        notification_status,
+                        notification_text,
                     )
-                    last_notification = notification_key
+                    last_notification_key = notification_key
                 except Exception:
                     traceback.print_exc()
 
             # ---------------------------------------------------------
-            # PUTAR ALARM BERULANG
+            # REPEATING AUDIO ALARM
             # ---------------------------------------------------------
             if alarm_active:
+                if not previous_alarm_active:
+                    next_alarm_at = time.monotonic()
+
                 if player is not None:
                     try:
                         still_playing = bool(player.isPlaying())
@@ -410,26 +435,20 @@ def run_service():
                     if not still_playing:
                         release_player(player)
                         player = None
-                        next_alarm_at = (
-                            time.monotonic() + ALARM_GAP_SECONDS
-                        )
+                        next_alarm_at = time.monotonic() + ALARM_GAP_SECONDS
 
-                if (
-                    player is None
-                    and time.monotonic() >= next_alarm_at
-                ):
+                if player is None and time.monotonic() >= next_alarm_at:
                     try:
                         player = play_clip(alarm_path)
                     except Exception:
                         traceback.print_exc()
-                        next_alarm_at = (
-                            time.monotonic() + ALARM_GAP_SECONDS
-                        )
+                        next_alarm_at = time.monotonic() + ALARM_GAP_SECONDS
 
             elif player is not None:
                 release_player(player)
                 player = None
 
+            previous_alarm_active = alarm_active
             time.sleep(POLL_SECONDS)
 
     except Exception:
@@ -437,13 +456,15 @@ def run_service():
 
     finally:
         release_player(player)
-        release_wake_lock()
-
+        try:
+            if wake_lock.isHeld():
+                wake_lock.release()
+        except Exception:
+            pass
         try:
             service.stopForeground(True)
         except Exception:
             pass
-
         try:
             service.stopSelf()
         except Exception:
