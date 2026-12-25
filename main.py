@@ -40,7 +40,7 @@ from kivy.utils import platform
 Window.clearcolor = hx("#f5f5f5")
 Window.softinput_mode = "below_target"
 
-APP_VERSION = "2026.11.23.1"
+APP_VERSION = "2026.12.26.1"
 MENU_URL = "https://apktoko.arinex.my.id/menu.html"
 LORONG = [
     ("L01", "LORONG 1"),
@@ -52,6 +52,19 @@ LORONG = [
 ]
 N = len(LORONG)
 ALARM_GAP_S = 5
+DEFAULT_SCHEDULE_TIMES = ["02:00", "09:00", "14:00", "20:00"]
+
+
+def valid_schedule_time(value):
+    """Validasi jam format 24 jam HH:MM."""
+    if not isinstance(value, str) or len(value) != 5 or value[2] != ":":
+        return False
+    try:
+        hour, minute = value.split(":")
+        hour, minute = int(hour), int(minute)
+        return 0 <= hour <= 23 and 0 <= minute <= 59
+    except (TypeError, ValueError):
+        return False
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ALARM_PATH = os.path.join(BASE_DIR, "notifikasi.mp3")
 OVERLAY = (0.06, 0.09, 0.16, 0.72)
@@ -128,9 +141,9 @@ def get_shift(ts):
         return "SHIFT 3"
     if 9 <= hour < 16:
         return "SHIFT 1"
-    if 21 <= hour < 23:
+    if 21 <= hour < 24:
         return "SHIFT 2"
-    return "[b]NULL[/b]"
+    return "DI LUAR SHIFT"
 
 
 def valid_qty(value):
@@ -438,8 +451,8 @@ class Ring(FloatLayout):
             pos_hint={"center_x": 0.5, "center_y": 0.56},
         )
         self.cap_lbl = Label(
-            text="SISA WAKTOS", font_size=sp(20), bold=True, color=hx("#9ca3af"),
-            size_hint=(1, 0), height=dp(20),
+            text="SISA WAKTU", font_size=sp(11), bold=True, color=hx("#9ca3af"),
+            size_hint=(1, None), height=dp(20),
             pos_hint={"center_x": 0.5, "center_y": 0.33},
         )
         self.add_widget(self.time_lbl)
@@ -518,6 +531,12 @@ class MaxdisRoot(BoxLayout):
         self.service_control_path = os.path.join(
             os.path.dirname(self.store.path), "timer_service.json"
         )
+        self.schedule_event_path = os.path.join(
+            os.path.dirname(self.store.path), "schedule_event.json"
+        )
+        self.schedule_poll_ev = None
+        self.schedule_alarm_modal = None
+        self.active_schedule_event_id = None
         self.cur = 0
         self.cur_qty = 0
         self.total_s = 0
@@ -558,13 +577,13 @@ class MaxdisRoot(BoxLayout):
         )
         self.btn_menu = RBtn(
             text="MENU", size_hint=(None, 1), width=dp(64), fill=[1, 1, 1, 1],
-            color=hx("#555555"), font_size=sp(20),
+            color=hx("#555555"), font_size=sp(14),
         )
         self.btn_menu.bind(on_release=self.on_menu)
-        title = Lbl(text="TIMER", bold=True, font_size=sp(30))
+        title = Lbl(text="TIMER", bold=True, font_size=sp(20))
         self.btn_timer = RBtn(
             text="SET", size_hint=(None, 1), width=dp(74), fill=hx("#e51b23"),
-            color=(1, 1, 1, 1), font_size=sp(20), radius=dp(5),
+            color=(1, 1, 1, 1), font_size=sp(13), radius=dp(5),
         )
         self.btn_timer.bind(on_release=self.on_timer_header)
         header.add_widget(self.btn_menu)
@@ -590,7 +609,8 @@ class MaxdisRoot(BoxLayout):
             markup=True, halign="center", font_size=sp(13),
             text=(
                 "[b]Isi Qty lalu tekan ENTER untuk mulai.[/b]\n"
-                "[color=ff0000][b]Menutup aplikasi saat timer berjalan mungkin akan menghentikan service timer.[/b][/color]"
+                "[color=ff0000][b]Jangan menutup aplikasi saat timer berjalan. "
+                "Timer latar belakang dikelola oleh service Android.[/b][/color]"
             ),
         )
         info.add_widget(info_label)
@@ -607,14 +627,14 @@ class MaxdisRoot(BoxLayout):
             padding=[dp(15), 0], bg=hx("#e51b23"),
         )
         list_header.add_widget(Lbl(
-            text="Detail Lorong", bold=True, color=(1, 1, 1, 1), font_size=sp(17)
+            text="Detail Lorong", bold=True, color=(1, 1, 1, 1), font_size=sp(14)
         ))
         list_header.add_widget(Lbl(
-            text="Qty", bold=True, color=(1, 1, 1, 1), font_size=sp(17),
+            text="Qty", bold=True, color=(1, 1, 1, 1), font_size=sp(14),
             halign="center", size_hint_x=None, width=dp(80),
         ))
         list_header.add_widget(Lbl(
-            text="Status", bold=True, color=(1, 1, 1, 1), font_size=sp(17),
+            text="Status", bold=True, color=(1, 1, 1, 1), font_size=sp(14),
             halign="right", size_hint_x=None, width=dp(50),
         ))
         container.add_widget(list_header)
@@ -719,11 +739,30 @@ class MaxdisRoot(BoxLayout):
         modal.open(animation=False)
 
     # ----------------------------- Kontrol Android Foreground Service
+    def get_schedule_times(self):
+        """Ambil empat jadwal valid yang tersimpan; gunakan default bila rusak."""
+        values = self.store.get("schedule_times", DEFAULT_SCHEDULE_TIMES)
+        if not isinstance(values, list) or len(values) != 4:
+            return list(DEFAULT_SCHEDULE_TIMES)
+        values = [str(value).strip() for value in values]
+        if not all(valid_schedule_time(value) for value in values):
+            return list(DEFAULT_SCHEDULE_TIMES)
+        if len(set(values)) != 4:
+            return list(DEFAULT_SCHEDULE_TIMES)
+        return values
+
     def write_service_control(self, mode, **extra):
-        """Tulis perintah atomik yang dibaca timer_service.py."""
+        """Tulis perintah atomik untuk service Android, beserta jadwal aktif."""
         if platform != "android":
             return
-        data = {"mode": str(mode)}
+        data = {
+            "mode": str(mode),
+            "state_path": self.store.path,
+            "schedule_times": self.get_schedule_times(),
+            "ack_schedule_id": str(
+                self.store.get("schedule_ack_event_id", "")
+            ),
+        }
         data.update(extra)
         try:
             folder = os.path.dirname(self.service_control_path)
@@ -737,7 +776,7 @@ class MaxdisRoot(BoxLayout):
             print("Gagal menulis kontrol service:", exc)
 
     def start_android_service(self):
-        """Mulai ServiceTimerbackground dengan argumen lokasi file kontrol."""
+        """Mulai/restart foreground service scheduler dan timer Android."""
         if platform != "android":
             return True
         try:
@@ -749,13 +788,14 @@ class MaxdisRoot(BoxLayout):
             argument = json.dumps({
                 "control_path": self.service_control_path,
                 "alarm_path": ALARM_PATH,
+                "state_path": self.store.path,
+                "event_path": self.schedule_event_path,
             })
-            # String icon kosong berarti p4a memakai ikon aplikasi secara default.
             service_class.start(
                 activity,
                 "",
                 "TIMER MAXDIS",
-                "Timer berjalan di latar belakang",
+                "Timer dan alarm jadwal aktif",
                 argument,
             )
             return True
@@ -764,13 +804,286 @@ class MaxdisRoot(BoxLayout):
             return False
 
     def set_service_mode(self, mode, start_if_needed=False, **extra):
-        """Perbarui status service; opsional memulai service jika belum aktif."""
+        """Perbarui mode service tanpa menghilangkan konfigurasi scheduler."""
         if platform != "android":
             return True
         self.write_service_control(mode, **extra)
         if start_if_needed:
             return self.start_android_service()
         return True
+
+    def sync_schedule_service(self, start_if_needed=True):
+        """Sinkronkan timer/alarm UI dengan service; scheduler tetap hidup."""
+        extra = {}
+        if self.is_running:
+            mode = "timer"
+            extra = {
+                "index": self.cur,
+                "qty": self.cur_qty,
+                "end": self.t_end,
+                "label": LORONG[self.cur][1],
+            }
+        elif isinstance(self.pending_timer, dict):
+            saved = self.pending_timer
+            index = to_int(saved.get("index"))
+            if index is None or not 0 <= index < N:
+                index = 0
+            mode = "timer"
+            extra = {
+                "index": index,
+                "qty": saved.get("qty", 0),
+                "end": saved.get("end", 0),
+                "label": LORONG[index][1],
+            }
+        elif self.alarm_active:
+            mode = "alarm"
+            extra = {
+                "index": self.cur,
+                "qty": self.cur_qty,
+                "end": 0,
+                "label": LORONG[self.cur][1] if 0 <= self.cur < N else "TIMER",
+            }
+        elif self.cur > 0 or any(self.completed):
+            mode = "standby"
+            extra = {"index": self.cur, "end": 0, "label": "Menunggu lorong berikutnya"}
+        else:
+            mode = "schedule"
+        return self.set_service_mode(
+            mode,
+            start_if_needed=start_if_needed,
+            schedule_times=self.get_schedule_times(),
+            **extra
+        )
+
+    def ensure_scheduler_service(self):
+        """Pastikan scheduler tetap hidup sekalipun timer tidak sedang berjalan."""
+        return self.sync_schedule_service(start_if_needed=True)
+
+    def start_schedule_event_polling(self):
+        if self.schedule_poll_ev is None:
+            self.schedule_poll_ev = Clock.schedule_interval(
+                self.poll_schedule_event, 1.0
+            )
+        Clock.schedule_once(self.poll_schedule_event, 0.25)
+
+    def sync_schedule_times(self, new_times):
+        """Kirim jadwal terbaru tanpa memutus timer/alarm yang sedang berjalan."""
+        return self.sync_schedule_service(start_if_needed=True)
+
+    def open_schedule_settings(self, *args):
+        """Popup pengaturan empat jam alarm dari tombol SET dashboard."""
+        times = self.get_schedule_times()
+        modal = self._modal(auto_dismiss=False)
+        card = Box(
+            orientation="vertical", size_hint=(0.90, None), height=dp(405),
+            padding=dp(18), spacing=dp(9), bg=[1, 1, 1, 1], radius=dp(18),
+        )
+        card.add_widget(Lbl(
+            text="PENGATURAN ALARM", bold=True, font_size=sp(18),
+            color=hx("#e51b23"), halign="center",
+            size_hint_y=None, height=dp(32),
+        ))
+        card.add_widget(Lbl(
+            text="Atur empat jadwal peringatan harian (format 24 jam).",
+            font_size=sp(12), color=hx("#64748b"), halign="center",
+            size_hint_y=None, height=dp(32),
+        ))
+
+        inputs = []
+        for index, value in enumerate(times):
+            row = BoxLayout(
+                orientation="horizontal", size_hint_y=None,
+                height=dp(48), spacing=dp(10),
+            )
+            row.add_widget(Lbl(
+                text="JADWAL %d" % (index + 1), bold=True,
+                font_size=sp(13), color=hx("#334155"),
+            ))
+            row.add_widget(Widget())
+            field = TextInput(
+                text=value, hint_text="HH:MM", multiline=False,
+                size_hint=(None, 1), width=dp(112), halign="center",
+                font_size=sp(17), input_type="text",
+                background_normal="", background_active="",
+                background_color=hx("#f1f5f9"), foreground_color=hx("#111827"),
+                cursor_color=hx("#005eaa"), padding=[dp(8), dp(10)],
+            )
+            inputs.append(field)
+            row.add_widget(field)
+            card.add_widget(row)
+
+        card.add_widget(Lbl(
+            text="Keempat waktu harus berbeda. Alarm aktif sampai dimatikan.",
+            font_size=sp(11), color=hx("#64748b"), halign="center",
+            size_hint_y=None, height=dp(28),
+        ))
+
+        buttons = BoxLayout(
+            orientation="horizontal", size_hint_y=None,
+            height=dp(46), spacing=dp(10),
+        )
+        cancel_button = RBtn(
+            text="BATAL", fill=hx("#e5e7eb"),
+            color=hx("#374151"), font_size=sp(13),
+        )
+        save_button = RBtn(
+            text="SIMPAN", fill=hx("#e51b23"),
+            color=(1, 1, 1, 1), font_size=sp(13),
+        )
+        cancel_button.bind(on_release=lambda *_: modal.dismiss(animation=False))
+
+        def save_schedule(*_):
+            new_times = [field.text.strip() for field in inputs]
+            if not all(valid_schedule_time(value) for value in new_times):
+                self.alert(
+                    "Format waktu salah",
+                    "Gunakan format HH:MM, misalnya 02:00 atau 14:30.",
+                )
+                return
+            if len(set(new_times)) != 4:
+                self.alert(
+                    "Jadwal duplikat",
+                    "Empat jadwal alarm harus memiliki waktu berbeda.",
+                )
+                return
+            new_times.sort()
+            self.store.set("schedule_times", new_times)
+            ok = self.sync_schedule_times(new_times)
+            modal.dismiss(animation=False)
+            if ok:
+                self.alert(
+                    "Jadwal disimpan",
+                    "Alarm harian: " + " | ".join(new_times),
+                )
+            else:
+                self.alert(
+                    "Jadwal tersimpan",
+                    "Jadwal tersimpan di perangkat, tetapi service Android belum dapat dipastikan aktif.",
+                )
+
+        save_button.bind(on_release=save_schedule)
+        buttons.add_widget(cancel_button)
+        buttons.add_widget(save_button)
+        card.add_widget(buttons)
+        modal.add_widget(card)
+        modal.open(animation=False)
+
+    def reset_history_for_schedule(self, event_id):
+        """Reset seluruh riwayat enam lorong tepat satu kali per event."""
+        self.is_running = False
+        self.pending_timer = None
+        self.pending_completed = False
+        self.pending_results = False
+
+        self.stop_timer_loop()
+        self.stop_anim()
+        # Audio alarm jadwal berjalan di proses service, tidak dihentikan di sini.
+        self.stop_alarm(stop_service=False)
+        self.keep_awake(False)
+        self.store.remove("timer")
+
+        self.cur = 0
+        self.cur_qty = 0
+        self.total_s = 0
+        self.t_start = 0
+        self.t_end = 0
+        self.qty_history = [0] * N
+        self.completed = [False] * N
+        self.session_start = 0
+        self.records = []
+
+        self.store.set("session", {
+            "index": 0,
+            "qtyHistory": [0] * N,
+            "completedLorong": [False] * N,
+            "sessionStartTimestampMs": 0,
+            "sessionRecords": [],
+        })
+        self.store.set("schedule_reset_event_id", str(event_id))
+
+        self.set_next_visible(False)
+        self.set_cancel_visible(False)
+        self.set_anim_visible(False)
+        self.hide_timer_modal()
+        self.render_list()
+
+    def poll_schedule_event(self, dt=0):
+        """Baca event yang ditulis service saat jam alarm tiba."""
+        try:
+            with open(self.schedule_event_path, "r", encoding="utf-8") as fh:
+                event = json.load(fh)
+        except (OSError, ValueError, TypeError):
+            return
+
+        if not isinstance(event, dict):
+            return
+        event_id = str(event.get("event_id", "")).strip()
+        if not event_id:
+            return
+
+        reset_id = str(self.store.get("schedule_reset_event_id", ""))
+        if reset_id != event_id:
+            self.reset_history_for_schedule(event_id)
+
+        ack_id = str(self.store.get("schedule_ack_event_id", ""))
+        if event_id != ack_id:
+            self.show_scheduled_alarm_popup(event)
+
+    def show_scheduled_alarm_popup(self, event):
+        event_id = str(event.get("event_id", ""))
+        alarm_time = str(event.get("alarm_time", "--:--"))
+
+        if self.schedule_alarm_modal is not None:
+            if self.active_schedule_event_id == event_id:
+                return
+            try:
+                self.schedule_alarm_modal.dismiss(animation=False)
+            except Exception:
+                pass
+
+        self.active_schedule_event_id = event_id
+        modal = self._modal(auto_dismiss=False)
+        self.schedule_alarm_modal = modal
+        card = Box(
+            orientation="vertical", size_hint=(0.90, None), height=dp(285),
+            padding=dp(20), spacing=dp(12), bg=[1, 1, 1, 1], radius=dp(20),
+        )
+        card.add_widget(Lbl(
+            text="PERINGATAN JADWAL", bold=True, font_size=sp(19),
+            color=hx("#e51b23"), halign="center",
+            size_hint_y=None, height=dp(36),
+        ))
+        card.add_widget(Lbl(
+            text=(
+                "Alarm jadwal %s aktif.\n\n"
+                "Seluruh riwayat timer L01–L06 telah direset menjadi 0."
+            ) % alarm_time,
+            font_size=sp(14), color=hx("#374151"), halign="center",
+        ))
+        button = RBtn(
+            text="MATIKAN ALARM", size_hint_y=None, height=dp(50),
+            fill=hx("#e51b23"), color=(1, 1, 1, 1), font_size=sp(14),
+        )
+        button.bind(
+            on_release=lambda *_: self.acknowledge_scheduled_alarm(modal, event_id)
+        )
+        card.add_widget(button)
+        modal.add_widget(card)
+        modal.open(animation=False)
+
+    def acknowledge_scheduled_alarm(self, modal, event_id):
+        """Akui alarm; service kembali standby untuk jadwal berikutnya."""
+        self.store.set("schedule_ack_event_id", str(event_id))
+        self.active_schedule_event_id = None
+        self.schedule_alarm_modal = None
+        modal.dismiss(animation=False)
+        self.set_service_mode(
+            "schedule",
+            start_if_needed=True,
+            schedule_times=self.get_schedule_times(),
+            ack_schedule_id=str(event_id),
+        )
+        Clock.schedule_once(self.focus_current_input, 0.2)
 
     # ----------------------------- Penyimpanan
     def save_timer(self):
@@ -812,7 +1125,7 @@ class MaxdisRoot(BoxLayout):
             output = []
             for index in range(N):
                 value = to_int(qty_history[index]) if index < len(qty_history) else None
-                output.append(value if value and value > 0 else None)
+                output.append(value if value is not None and value >= 0 else None)
             self.qty_history = output
         completed = session.get("completedLorong")
         if isinstance(completed, list):
@@ -878,6 +1191,10 @@ class MaxdisRoot(BoxLayout):
                 self.clear_session()
 
     def after_start(self, *args):
+        # Mulai service saat aplikasi dibuka. Service tetap berjalan ketika UI pause.
+        self.start_schedule_event_polling()
+        self.sync_schedule_service(start_if_needed=True)
+
         if self.pending_timer:
             self.show_recovery()
         elif self.pending_completed:
@@ -908,11 +1225,11 @@ class MaxdisRoot(BoxLayout):
             font_size=sp(14), color=hx("#475569"), halign="center", valign="top",
         ))
         continue_button = RBtn(
-            text="CANCEL", size_hint_y=None, height=dp(48),
+            text="BATAL [LANJUTKAN]", size_hint_y=None, height=dp(48),
             fill=hx("#eef2f7"), color=hx("#334155"), font_size=sp(14),
         )
         reset_button = RBtn(
-            text="OKE", size_hint_y=None, height=dp(48),
+            text="OKE [RESET]", size_hint_y=None, height=dp(48),
             fill=hx("#e51b23"), color=(1, 1, 1, 1), font_size=sp(14),
         )
         continue_button.bind(
@@ -944,10 +1261,11 @@ class MaxdisRoot(BoxLayout):
         self.store.remove("timer")
         self.is_running = False
         self.stop_timer_loop()
-        self.stop_alarm()
+        self.stop_alarm(stop_service=False)
         self.keep_awake(False)
         self.hide_timer_modal()
         self.render_list()
+        self.sync_schedule_service(start_if_needed=True)
         Clock.schedule_once(self.focus_current_input, 0.12)
 
     def resume_recovered(self):
@@ -1003,7 +1321,7 @@ class MaxdisRoot(BoxLayout):
         self.qty_lbl.text = "QTY %d" % self.cur_qty
         self.ring.time_lbl.text = "00:00"
         self.ring.progress = 1.0
-        self.msg_lbl.text = "WAKTU HABIS!"
+        self.msg_lbl.text = "WAKTU HABIS! Lorong sudah tercatat selesai."
         self.set_anim_visible(False)
         self.set_next_visible(True)
         self.set_cancel_visible(False)
@@ -1055,7 +1373,7 @@ class MaxdisRoot(BoxLayout):
             halign="center", size_hint_y=None, height=dp(40),
         )
         self.sub_lbl = Lbl(
-            text="Mengerjakan...", font_size=sp(20), color=hx("#6b7280"),
+            text="Sedang mengerjakan...", font_size=sp(14), color=hx("#6b7280"),
             halign="center", size_hint_y=None, height=dp(24),
         )
         self.card.add_widget(self.title_lbl)
@@ -1071,7 +1389,7 @@ class MaxdisRoot(BoxLayout):
             padding=[dp(14), dp(6)], bg=[1, 1, 1, 0.9], radius=dp(14),
         )
         self.msg_lbl = Lbl(
-            text="Waktu berjalan.", bold=True, font_size=sp(20),
+            text="Waktu berjalan.", bold=True, font_size=sp(15),
             color=hx("#4b5563"), halign="center",
         )
         self.msg_box.add_widget(self.msg_lbl)
@@ -1079,17 +1397,17 @@ class MaxdisRoot(BoxLayout):
 
         # Tombol pembatalan hanya tampil selama timer aktif.
         self.btn_cancel = RBtn(
-            text="RESET", size_hint_y=None, height=0, opacity=0,
-            disabled=True, radius=dp(15), fill=hx("#ff0000"),
-            color=hx("#ffffff"), font_size=sp(20),
+            text="BATALKAN TIMER", size_hint_y=None, height=0, opacity=0,
+            disabled=True, radius=dp(24), fill=hx("#fff1f2"),
+            color=hx("#e51b23"), font_size=sp(13),
         )
         self.btn_cancel.bind(on_release=self.confirm_cancel_timer)
         self.card.add_widget(self.btn_cancel)
 
         self.btn_next = RBtn(
-            text="LANJUT", size_hint_y=None, height=0, opacity=0,
-            disabled=True, radius=dp(15), fill=hx("#008000"),
-            color=(1, 1, 1, 1), font_size=sp(20),
+            text="LANJUT BERIKUTNYA", size_hint_y=None, height=0, opacity=0,
+            disabled=True, radius=dp(26), fill=hx("#e51b23"),
+            color=(1, 1, 1, 1), font_size=sp(15),
         )
         self.btn_next.bind(on_release=self.finish_lorong)
         self.card.add_widget(self.btn_next)
@@ -1137,7 +1455,7 @@ class MaxdisRoot(BoxLayout):
             padding=dp(20), spacing=dp(12), bg=[1, 1, 1, 1], radius=dp(18),
         )
         card.add_widget(Lbl(
-            text="card.add_widget(Lbl(text='WARNING!')", bold=True, font_size=sp(20),
+            text="WARNING!", bold=True, font_size=sp(20),
             color=hx("#e51b23"), halign="center",
             size_hint_y=None, height=dp(32),
         ))
@@ -1145,9 +1463,10 @@ class MaxdisRoot(BoxLayout):
         lorong = LORONG[self.cur][1]
         card.add_widget(Lbl(
             text=(
-                "Batalkan timer %s?"
+                "Batalkan timer %s?\n\n"
+                "Timer tetap berjalan selama konfirmasi ini terbuka."
             ) % lorong,
-            font_size=sp(20), color=hx("#475569"),
+            font_size=sp(14), color=hx("#475569"),
             halign="center", valign="middle",
         ))
 
@@ -1185,6 +1504,7 @@ class MaxdisRoot(BoxLayout):
             self.alert(
                 "Timer sudah selesai",
                 "Waktu telah habis sebelum pembatalan dikonfirmasi. "
+                "waktu sudah selesai.",
             )
             return
 
@@ -1193,7 +1513,7 @@ class MaxdisRoot(BoxLayout):
             self.finish_timer()
             self.alert(
                 "Timer sudah selesai",
-                "Waktu telah habis. Lorong tetap tercatat selesai.",
+                "Waktu sudah tercatat selesai.",
             )
             return
 
@@ -1205,7 +1525,7 @@ class MaxdisRoot(BoxLayout):
         self.stop_anim()
 
         # Hentikan alarm/service Android dan lepaskan wake lock.
-        self.stop_alarm(stop_service=True)
+        self.stop_alarm(stop_service=False)
         self.keep_awake(False)
 
         # Hapus status timer yang sedang berjalan.
@@ -1235,6 +1555,7 @@ class MaxdisRoot(BoxLayout):
         self.hide_timer_modal()
         self.save_session()
         self.render_list()
+        self.sync_schedule_service(start_if_needed=True)
         Clock.schedule_once(self.focus_current_input, 0.15)
 
     def start_anim(self):
@@ -1300,7 +1621,7 @@ class MaxdisRoot(BoxLayout):
         qty = to_int(inp.text.strip()) if inp.text.strip() else None
         if qty is None or not valid_qty(qty):
             self.alert(
-                "return qty=to_int(inp.text())Peringatan",
+                "return qty = to_int(inp.text.strip())Peringatan",
                 "Masukkan Qty berupa bilangan bulat positif. Angka desimal, nol, "
                 "dan nilai terlalu besar tidak diperbolehkan.",
             )
@@ -1314,7 +1635,7 @@ class MaxdisRoot(BoxLayout):
             return False
         if not valid_qty(qty):
             self.alert(
-                "Peringatan",
+                "if seld.is_running or self.cur>=Peringatan",
                 "Qty harus berupa bilangan bulat positif dan tidak melebihi batas timer.",
             )
             return False
@@ -1480,7 +1801,7 @@ class MaxdisRoot(BoxLayout):
         else:
             self.play_alarm_clip()
 
-    def stop_alarm(self, stop_service=True):
+    def stop_alarm(self, stop_service=False):
         self.alarm_active = False
         if platform == "android" and stop_service:
             self.write_service_control("stop")
@@ -1583,7 +1904,7 @@ class MaxdisRoot(BoxLayout):
         if actual <= 0:
             return 0.0, "good", "DATA WAKTU BELUM CUKUP"
         percentage = gap / actual * 100.0
-        if percentage > 20:
+        if percentage > 10:
             return percentage, "slow", "LAMBAT"
         return percentage, "good", "MANTAP"
 
@@ -1617,7 +1938,7 @@ class MaxdisRoot(BoxLayout):
             bg=hx("#e3f2fd"), radius=dp(33),
         )
         icon_box.add_widget(Lbl(
-            text="icon_box.add_widget(Lbl(text=", bold=True, font_size=sp(22),
+            text="icon_box.add_widget(Lbl(text))", bold=True, font_size=sp(22),
             color=hx("#005eaa"), halign="center",
         ))
         icon_anchor.add_widget(icon_box)
@@ -1627,7 +1948,7 @@ class MaxdisRoot(BoxLayout):
             halign="center", size_hint_y=None, height=dp(30),
         ))
         content.add_widget(Lbl(
-            text="%%%", font_size=sp(14), color=hx("#64748b"),
+            text="Pengerjaan", font_size=sp(14), color=hx("#64748b"),
             halign="center", size_hint_y=None, height=dp(22),
         ))
         good = kind == "good"
@@ -1675,7 +1996,7 @@ class MaxdisRoot(BoxLayout):
         content.add_widget(result_card("Waktu Selesai", format_datetime(last_finish)))
         note = Box(size_hint_y=None, height=dp(44), bg=hx("#f1f5f9"), radius=dp(11))
         note.add_widget(Lbl(
-            text="¤¤¤.",
+            text="Hasil dihitung berdasarkan catatan waktu setiap lorong.",
             font_size=sp(12), color=hx("#475569"), halign="center"
         ))
         content.add_widget(note)
@@ -1705,7 +2026,10 @@ class MaxdisRoot(BoxLayout):
         self.save_session()
 
         if self.cur >= N:
-            self.write_service_control("stop")
+            self.set_service_mode(
+                "schedule", start_if_needed=True,
+                schedule_times=self.get_schedule_times(),
+            )
             self.render_list()
             self.show_result_popup()
             return
@@ -1714,7 +2038,7 @@ class MaxdisRoot(BoxLayout):
             "standby",
             index=self.cur,
             end=0,
-            label="Menunggu lorong berikutnya",
+            label="Menunggu Tugas berikutnya",
         )
         self.render_list()
         Clock.schedule_once(self.focus_current_input, 0.15)
@@ -1724,7 +2048,7 @@ class MaxdisRoot(BoxLayout):
         self.stop_timer_loop()
         self.clear_session()
         self.store.remove("timer")
-        self.write_service_control("stop")
+        self.ensure_scheduler_service()
         self.hide_timer_modal()
         self.set_next_visible(False)
         self.set_cancel_visible(False)
@@ -1734,7 +2058,8 @@ class MaxdisRoot(BoxLayout):
     # ----------------------------- Header
     def on_menu(self, *args):
         if self.alarm_active:
-            self.stop_alarm()
+            self.stop_alarm(stop_service=False)
+            self.sync_schedule_service(start_if_needed=True)
         self.save_session()
         if self.is_running:
             self.save_timer()
@@ -1745,16 +2070,11 @@ class MaxdisRoot(BoxLayout):
             self.alert("Menu", "Tidak dapat membuka menu.")
 
     def on_timer_header(self, *args):
-        if self.is_running or self.alarm_active:
-            self.show_timer_modal()
-            if self.is_running:
-                self.update_display()
-        else:
-            self.focus_current_input()
+        self.open_schedule_settings()
 
     # ----------------------------- Tutorial (coach)
     COACH = [
-        "WELCOME","Tombol MENU digunakan untuk membuka navigasi aplikasi lainnya.",
+        "Tombol MENU digunakan untuk membuka navigasi aplikasi lainnya.",
         "Masukkan QTY barang di kolom yang aktif, lalu tekan ENTER untuk memulai timer.",
     ]
 
@@ -1799,9 +2119,12 @@ class MaxdisRoot(BoxLayout):
 
     # ----------------------------- Siklus aplikasi
     def on_resume(self):
+        self.poll_schedule_event()
         if self.is_running:
             self.update_display()
             self.keep_awake(True)
+        else:
+            self.sync_schedule_service(start_if_needed=True)
 
     def on_keyboard(self, window, key, *args):
         # Tombol back diblokir saat timer/alarm aktif agar tidak keluar tidak sengaja.
@@ -1811,7 +2134,7 @@ class MaxdisRoot(BoxLayout):
 
 
 class TimerMaxdisApp(App):
-    title = "TIMER MAXDIS"
+    title = "TIMER"
 
     def build(self):
         self.store = Store(os.path.join(self.user_data_dir, "state.json"))
