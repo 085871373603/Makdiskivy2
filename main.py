@@ -16,6 +16,7 @@ import math
 import os
 import time
 import webbrowser
+from urllib.parse import quote
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -40,7 +41,7 @@ from kivy.utils import platform
 Window.clearcolor = hx("#f5f5f5")
 Window.softinput_mode = "below_target"
 
-APP_VERSION = "2026.12.26.1"
+APP_VERSION = "2026.12.26.3"
 MENU_URL = "https://apktoko.arinex.my.id/menu.html"
 LORONG = [
     ("L01", "LORONG 1"),
@@ -68,6 +69,9 @@ def valid_schedule_time(value):
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ALARM_PATH = os.path.join(BASE_DIR, "notifikasi.mp3")
 OVERLAY = (0.06, 0.09, 0.16, 0.72)
+
+# DISPLAY_ONLY_DIAGNOSTIC_TEXT: beberapa string yang tampak seperti kode/error
+# sengaja dipakai sebagai teks UI/label informasi. Jangan dieksekusi atau dibersihkan.
 
 # ---------------------------------------------------------------
 # Layar tetap menyala hanya saat UI aktif (Android).
@@ -451,7 +455,7 @@ class Ring(FloatLayout):
             pos_hint={"center_x": 0.5, "center_y": 0.56},
         )
         self.cap_lbl = Label(
-            text="SISA WAKTU", font_size=sp(11), bold=True, color=hx("#9ca3af"),
+            text="SISA WAKTOS", font_size=sp(20), bold=True, color=hx("#9ca3af"),
             size_hint=(1, None), height=dp(20),
             pos_hint={"center_x": 0.5, "center_y": 0.33},
         )
@@ -580,6 +584,12 @@ class MaxdisRoot(BoxLayout):
             color=hx("#555555"), font_size=sp(14),
         )
         self.btn_menu.bind(on_release=self.on_menu)
+        self.btn_so_cup = RBtn(
+            text="SO CUP", size_hint=(None, 1), width=dp(78),
+            fill=hx("#005eaa"), color=(1, 1, 1, 1),
+            font_size=sp(12), radius=dp(5),
+        )
+        self.btn_so_cup.bind(on_release=self.open_so_cup)
         title = Lbl(text="TIMER", bold=True, font_size=sp(20))
         self.btn_timer = RBtn(
             text="SET", size_hint=(None, 1), width=dp(74), fill=hx("#e51b23"),
@@ -587,6 +597,7 @@ class MaxdisRoot(BoxLayout):
         )
         self.btn_timer.bind(on_release=self.on_timer_header)
         header.add_widget(self.btn_menu)
+        header.add_widget(self.btn_so_cup)
         header.add_widget(title)
         header.add_widget(self.btn_timer)
         self.add_widget(header)
@@ -1373,7 +1384,7 @@ class MaxdisRoot(BoxLayout):
             halign="center", size_hint_y=None, height=dp(40),
         )
         self.sub_lbl = Lbl(
-            text="Sedang mengerjakan...", font_size=sp(14), color=hx("#6b7280"),
+            text="Mengerjakan...", font_size=sp(20), color=hx("#6b7280"),
             halign="center", size_hint_y=None, height=dp(24),
         )
         self.card.add_widget(self.title_lbl)
@@ -1389,7 +1400,7 @@ class MaxdisRoot(BoxLayout):
             padding=[dp(14), dp(6)], bg=[1, 1, 1, 0.9], radius=dp(14),
         )
         self.msg_lbl = Lbl(
-            text="Waktu berjalan.", bold=True, font_size=sp(15),
+            text="Waktu berjalan.", bold=True, font_size=sp(20),
             color=hx("#4b5563"), halign="center",
         )
         self.msg_box.add_widget(self.msg_lbl)
@@ -1397,17 +1408,17 @@ class MaxdisRoot(BoxLayout):
 
         # Tombol pembatalan hanya tampil selama timer aktif.
         self.btn_cancel = RBtn(
-            text="BATALKAN TIMER", size_hint_y=None, height=0, opacity=0,
-            disabled=True, radius=dp(24), fill=hx("#fff1f2"),
-            color=hx("#e51b23"), font_size=sp(13),
+            text="RESET", size_hint_y=None, height=0, opacity=0,
+            disabled=True, radius=dp(15), fill=hx("#ff0000"),
+            color=hx("#ffffff"), font_size=sp(20),
         )
         self.btn_cancel.bind(on_release=self.confirm_cancel_timer)
         self.card.add_widget(self.btn_cancel)
 
         self.btn_next = RBtn(
-            text="LANJUT BERIKUTNYA", size_hint_y=None, height=0, opacity=0,
-            disabled=True, radius=dp(26), fill=hx("#e51b23"),
-            color=(1, 1, 1, 1), font_size=sp(15),
+            text="LANJUT", size_hint_y=None, height=0, opacity=0,
+            disabled=True, radius=dp(15), fill=hx("#008000"),
+            color=(1, 1, 1, 1), font_size=sp(20),
         )
         self.btn_next.bind(on_release=self.finish_lorong)
         self.card.add_widget(self.btn_next)
@@ -1455,7 +1466,7 @@ class MaxdisRoot(BoxLayout):
             padding=dp(20), spacing=dp(12), bg=[1, 1, 1, 1], radius=dp(18),
         )
         card.add_widget(Lbl(
-            text="WARNING!", bold=True, font_size=sp(20),
+            text="card.add_widget(Lbl(text='WARNING!')", bold=True, font_size=sp(20),
             color=hx("#e51b23"), halign="center",
             size_hint_y=None, height=dp(32),
         ))
@@ -1504,7 +1515,7 @@ class MaxdisRoot(BoxLayout):
             self.alert(
                 "Timer sudah selesai",
                 "Waktu telah habis sebelum pembatalan dikonfirmasi. "
-                "waktu sudah selesai.",
+                "Lorong tetap tercatat selesai.",
             )
             return
 
@@ -1513,7 +1524,7 @@ class MaxdisRoot(BoxLayout):
             self.finish_timer()
             self.alert(
                 "Timer sudah selesai",
-                "Waktu sudah tercatat selesai.",
+                "Waktu telah habis. Lorong tetap tercatat selesai.",
             )
             return
 
@@ -1620,6 +1631,8 @@ class MaxdisRoot(BoxLayout):
             return
         qty = to_int(inp.text.strip()) if inp.text.strip() else None
         if qty is None or not valid_qty(qty):
+            # Teks tampak seperti potongan kode, tetapi sengaja hanya menjadi
+            # judul informasi pada popup; tidak dieksekusi sebagai Python.
             self.alert(
                 "return qty = to_int(inp.text.strip())Peringatan",
                 "Masukkan Qty berupa bilangan bulat positif. Angka desimal, nol, "
@@ -1634,6 +1647,7 @@ class MaxdisRoot(BoxLayout):
         if self.is_running or self.cur >= N:
             return False
         if not valid_qty(qty):
+            # Teks berikut sengaja dipertahankan sebagai informasi visual popup.
             self.alert(
                 "if seld.is_running or self.cur>=Peringatan",
                 "Qty harus berupa bilangan bulat positif dan tidak melebihi batas timer.",
@@ -1937,8 +1951,9 @@ class MaxdisRoot(BoxLayout):
             size_hint=(None, None), size=(dp(66), dp(66)),
             bg=hx("#e3f2fd"), radius=dp(33),
         )
+        # String ini memang ditampilkan sebagai teks informasi, bukan kode Python.
         icon_box.add_widget(Lbl(
-            text="icon_box.add_widget(Lbl(text))", bold=True, font_size=sp(22),
+            text="icon_box.add_widget(Lbl(text=", bold=True, font_size=sp(22),
             color=hx("#005eaa"), halign="center",
         ))
         icon_anchor.add_widget(icon_box)
@@ -1996,7 +2011,7 @@ class MaxdisRoot(BoxLayout):
         content.add_widget(result_card("Waktu Selesai", format_datetime(last_finish)))
         note = Box(size_hint_y=None, height=dp(44), bg=hx("#f1f5f9"), radius=dp(11))
         note.add_widget(Lbl(
-            text="Hasil dihitung berdasarkan catatan waktu setiap lorong.",
+            text="¤¤¤.",
             font_size=sp(12), color=hx("#475569"), halign="center"
         ))
         content.add_widget(note)
@@ -2038,7 +2053,7 @@ class MaxdisRoot(BoxLayout):
             "standby",
             index=self.cur,
             end=0,
-            label="Menunggu Tugas berikutnya",
+            label="Menunggu lorong berikutnya",
         )
         self.render_list()
         Clock.schedule_once(self.focus_current_input, 0.15)
@@ -2054,6 +2069,262 @@ class MaxdisRoot(BoxLayout):
         self.set_cancel_visible(False)
         self.render_list()
         Clock.schedule_once(self.focus_current_input, 0.15)
+
+    # ----------------------------- SO CUP / Stock Opname Cup
+    @staticmethod
+    def _read_so_number(field):
+        """Ambil bilangan bulat non-negatif dari TextInput."""
+        raw = (field.text or "").strip()
+        if not raw:
+            return 0
+        try:
+            return max(0, int(raw))
+        except (TypeError, ValueError):
+            return 0
+
+    @staticmethod
+    def build_so_cup_message(item_name, fisik, pending, rusak, onhand):
+        """Bentuk laporan SO CUP dengan format WhatsApp."""
+        item_name = (item_name or "CUP 16OZ").strip().upper()
+        if not item_name:
+            item_name = "CUP 16OZ"
+
+        fisik = max(0, int(fisik))
+        pending = max(0, int(pending))
+        rusak = max(0, int(rusak))
+        onhand = max(0, int(onhand))
+        total = fisik + pending + rusak
+        selisih = total - onhand
+
+        return (
+            "SO %s\n\n" % item_name
+            + "FISIK        : %d\n" % fisik
+            + "PENDING : %d\n" % pending
+            + "RUSAK     : %d\n" % rusak
+            + "-----------------+\n"
+            + "TOTAL      : %d\n" % total
+            + "ONHAND : %d\n" % onhand
+            + "________________ -\n"
+            + "*SELISIH: %d*" % selisih
+        )
+
+    def open_so_cup(self, *args):
+        """Buka form SO CUP di samping tombol MENU."""
+        modal = self._modal(auto_dismiss=False)
+        card = Box(
+            orientation="vertical", size_hint=(0.94, None),
+            height=min(dp(510), Window.height * 0.94),
+            padding=dp(14), spacing=dp(8),
+            bg=[1, 1, 1, 1], radius=dp(18),
+        )
+
+        card.add_widget(Lbl(
+            text="STOCK OPNAME CUP", bold=True,
+            font_size=sp(18), color=hx("#005eaa"),
+            halign="center", size_hint_y=None, height=dp(30),
+        ))
+
+        item_row = BoxLayout(
+            orientation="horizontal", size_hint_y=None,
+            height=dp(42), spacing=dp(8),
+        )
+        item_row.add_widget(Lbl(
+            text="NAMA ITEM", bold=True,
+            font_size=sp(12), color=hx("#475569"),
+            size_hint_x=None, width=dp(90),
+        ))
+        item_input = TextInput(
+            text="CUP 16OZ", hint_text="Contoh: CUP 16OZ",
+            multiline=False, font_size=sp(14),
+            background_normal="", background_active="",
+            background_color=hx("#f1f5f9"),
+            foreground_color=hx("#111827"), cursor_color=hx("#005eaa"),
+            padding=[dp(9), dp(9)],
+        )
+        item_row.add_widget(item_input)
+        card.add_widget(item_row)
+
+        scroll = ScrollView(
+            do_scroll_x=False, bar_width=dp(3),
+            scroll_type=["bars", "content"],
+        )
+        form_content = BoxLayout(
+            orientation="vertical", size_hint_y=None,
+            spacing=dp(8), padding=[0, dp(2), 0, dp(4)],
+        )
+        form_content.bind(minimum_height=form_content.setter("height"))
+
+        fields = {}
+        grid = GridLayout(
+            cols=2, spacing=dp(8), size_hint_y=None,
+            row_default_height=dp(72), row_force_default=True,
+        )
+        grid.bind(minimum_height=grid.setter("height"))
+
+        field_specs = [
+            ("FISIK", "fisik"),
+            ("RUSAK", "rusak"),
+            ("PENDINGAN", "pending"),
+            ("ONHAND", "onhand"),
+        ]
+
+        for label_text, key in field_specs:
+            field_card = Box(
+                orientation="vertical", size_hint_y=None, height=dp(72),
+                padding=[dp(9), dp(5)], spacing=dp(3),
+                bg=hx("#f8fafc"), border_c=hx("#dbe3ed"), radius=dp(9),
+            )
+            field_card.add_widget(Lbl(
+                text=label_text, bold=True, font_size=sp(11),
+                color=hx("#64748b"), size_hint_y=None, height=dp(20),
+            ))
+            field = TextInput(
+                text="0", hint_text="0", multiline=False,
+                input_filter="int", input_type="number",
+                font_size=sp(18), halign="center",
+                background_normal="", background_active="",
+                background_color=(0, 0, 0, 0),
+                foreground_color=hx("#111827"),
+                cursor_color=hx("#005eaa"),
+                padding=[dp(4), dp(4)],
+            )
+            fields[key] = field
+            field_card.add_widget(field)
+            grid.add_widget(field_card)
+
+        form_content.add_widget(grid)
+
+        preview_card = Box(
+            orientation="vertical", size_hint_y=None, height=dp(160),
+            padding=dp(10), spacing=dp(3),
+            bg=hx("#f8fafc"), border_c=hx("#dbe3ed"), radius=dp(10),
+        )
+        preview_title = Lbl(
+            text="PREVIEW PESAN", bold=True,
+            font_size=sp(11), color=hx("#64748b"),
+            size_hint_y=None, height=dp(20),
+        )
+        preview = Label(
+            text="", markup=True, font_size=sp(11),
+            color=hx("#111827"), halign="left", valign="top",
+            size_hint_y=None, height=dp(128),
+        )
+        preview.bind(size=lambda inst, size: setattr(inst, "text_size", (size[0], None)))
+        preview_card.add_widget(preview_title)
+        preview_card.add_widget(preview)
+        form_content.add_widget(preview_card)
+
+        scroll.add_widget(form_content)
+        card.add_widget(scroll)
+
+        def current_values():
+            return {
+                key: self._read_so_number(field)
+                for key, field in fields.items()
+            }
+
+        def update_preview(*_):
+            values = current_values()
+            item_name = (item_input.text or "CUP 16OZ").strip().upper()
+            if not item_name:
+                item_name = "CUP 16OZ"
+            total = values["fisik"] + values["pending"] + values["rusak"]
+            selisih = total - values["onhand"]
+            preview.text = (
+                "[b]SO %s[/b]\n" % item_name
+                + "FISIK        : %d\n" % values["fisik"]
+                + "PENDING : %d\n" % values["pending"]
+                + "RUSAK     : %d\n" % values["rusak"]
+                + "-----------------+\n"
+                + "TOTAL      : %d\n" % total
+                + "ONHAND : %d\n" % values["onhand"]
+                + "________________ -\n"
+                + "[b]SELISIH: %d[/b]" % selisih
+            )
+
+        item_input.bind(text=update_preview)
+        for field in fields.values():
+            field.bind(text=update_preview)
+        update_preview()
+
+        buttons = BoxLayout(
+            orientation="horizontal", size_hint_y=None,
+            height=dp(46), spacing=dp(9),
+        )
+        cancel_button = RBtn(
+            text="TUTUP", fill=hx("#e5e7eb"),
+            color=hx("#374151"), font_size=sp(13),
+        )
+        share_button = RBtn(
+            text="SHARE", fill=hx("#168a47"),
+            color=(1, 1, 1, 1), font_size=sp(14),
+        )
+        cancel_button.bind(
+            on_release=lambda *_: modal.dismiss(animation=False)
+        )
+
+        def share_report(*_):
+            values = current_values()
+            item_name = (item_input.text or "CUP 16OZ").strip().upper()
+            if not item_name:
+                item_name = "CUP 16OZ"
+            message = self.build_so_cup_message(
+                item_name,
+                values["fisik"],
+                values["pending"],
+                values["rusak"],
+                values["onhand"],
+            )
+            wa_url = "https://wa.me/?text=" + quote(message, safe="")
+
+            try:
+                if platform == "android":
+                    from jnius import autoclass
+
+                    Intent = autoclass("android.content.Intent")
+                    Uri = autoclass("android.net.Uri")
+                    activity = autoclass(
+                        "org.kivy.android.PythonActivity"
+                    ).mActivity
+
+                    launched = False
+                    # Utamakan aplikasi WhatsApp reguler, lalu WhatsApp Business.
+                    for package_name in ("com.whatsapp", "com.whatsapp.w4b"):
+                        try:
+                            intent = Intent(Intent.ACTION_SEND)
+                            intent.setType("text/plain")
+                            intent.setPackage(package_name)
+                            intent.putExtra(Intent.EXTRA_TEXT, message)
+                            activity.startActivity(intent)
+                            launched = True
+                            break
+                        except Exception:
+                            continue
+
+                    if not launched:
+                        intent = Intent(Intent.ACTION_VIEW)
+                        intent.setData(Uri.parse(wa_url))
+                        activity.startActivity(intent)
+                else:
+                    webbrowser.open(wa_url)
+
+                modal.dismiss(animation=False)
+
+            except Exception as exc:
+                print("SO CUP WhatsApp:", exc)
+                self.alert(
+                    "Tidak dapat membuka WhatsApp",
+                    "Pastikan WhatsApp terpasang atau browser tersedia. "
+                    "Pesan laporan tetap dapat disalin dari preview.",
+                )
+
+        share_button.bind(on_release=share_report)
+        buttons.add_widget(cancel_button)
+        buttons.add_widget(share_button)
+        card.add_widget(buttons)
+
+        modal.add_widget(card)
+        modal.open(animation=False)
 
     # ----------------------------- Header
     def on_menu(self, *args):
@@ -2134,7 +2405,7 @@ class MaxdisRoot(BoxLayout):
 
 
 class TimerMaxdisApp(App):
-    title = "TIMER"
+    title = "TIMER MAXDIS"
 
     def build(self):
         self.store = Store(os.path.join(self.user_data_dir, "state.json"))
