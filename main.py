@@ -620,8 +620,8 @@ class MaxdisRoot(BoxLayout):
             markup=True, halign="center", font_size=sp(13),
             text=(
                 "[b]Isi Qty lalu tekan ENTER untuk mulai.[/b]\n"
-                "[color=ff0000][b]Jangan menutup aplikasi saat timer berjalan. "
-                "Timer latar belakang dikelola oleh service Android.[/b][/color]"
+                "[color=ff0000][b]Alert:. "
+                "Latar belakang dikelola oleh service Android.[/b][/color]"
             ),
         )
         info.add_widget(info_label)
@@ -890,12 +890,12 @@ class MaxdisRoot(BoxLayout):
             padding=dp(18), spacing=dp(9), bg=[1, 1, 1, 1], radius=dp(18),
         )
         card.add_widget(Lbl(
-            text="PENGATURAN ALARM", bold=True, font_size=sp(18),
+            text="SET ALARM", bold=True, font_size=sp(18),
             color=hx("#e51b23"), halign="center",
             size_hint_y=None, height=dp(32),
         ))
         card.add_widget(Lbl(
-            text="Atur empat jadwal peringatan harian (format 24 jam).",
+            text="#format 24 jam.",
             font_size=sp(12), color=hx("#64748b"), halign="center",
             size_hint_y=None, height=dp(32),
         ))
@@ -924,7 +924,7 @@ class MaxdisRoot(BoxLayout):
             card.add_widget(row)
 
         card.add_widget(Lbl(
-            text="Keempat waktu harus berbeda. Alarm aktif sampai dimatikan.",
+            text="°°°.",
             font_size=sp(11), color=hx("#64748b"), halign="center",
             size_hint_y=None, height=dp(28),
         ))
@@ -964,7 +964,7 @@ class MaxdisRoot(BoxLayout):
             if ok:
                 self.alert(
                     "Jadwal disimpan",
-                    "Alarm harian: " + " | ".join(new_times),
+                    "? " + " | ".join(new_times),
                 )
             else:
                 self.alert(
@@ -2119,7 +2119,7 @@ class MaxdisRoot(BoxLayout):
         )
 
         card.add_widget(Lbl(
-            text="STOCK OPNAME CUP", bold=True,
+            text="SO CUP", bold=True,
             font_size=sp(18), color=hx("#005eaa"),
             halign="center", size_hint_y=None, height=dp(30),
         ))
@@ -2200,7 +2200,7 @@ class MaxdisRoot(BoxLayout):
             bg=hx("#f8fafc"), border_c=hx("#dbe3ed"), radius=dp(10),
         )
         preview_title = Lbl(
-            text="PREVIEW PESAN", bold=True,
+            text="PREVIEW", bold=True,
             font_size=sp(11), color=hx("#64748b"),
             size_hint_y=None, height=dp(20),
         )
