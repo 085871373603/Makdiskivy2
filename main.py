@@ -2268,13 +2268,23 @@ class MaxdisRoot(BoxLayout):
             item_name = (item_input.text or "CUP 16OZ").strip().upper()
             if not item_name:
                 item_name = "CUP 16OZ"
+
             message = self.build_so_cup_message(
                 item_name,
                 values["fisik"],
                 values["pending"],
                 values["rusak"],
                 values["onhand"],
-            )
+            ).strip()
+
+            # Jangan pernah meneruskan intent dengan teks kosong.
+            if not message:
+                self.alert(
+                    "Pesan kosong",
+                    "Laporan SO CUP belum berhasil dibentuk. Periksa kembali data input.",
+                )
+                return
+
             wa_url = "https://wa.me/?text=" + quote(message, safe="")
 
             try:
@@ -2287,26 +2297,34 @@ class MaxdisRoot(BoxLayout):
                         "org.kivy.android.PythonActivity"
                     ).mActivity
 
+                    uri = Uri.parse(wa_url)
                     launched = False
-                    # Utamakan aplikasi WhatsApp reguler, lalu WhatsApp Business.
+
+                    # Gunakan ACTION_VIEW + tautan wa.me agar teks ikut
+                    # dibawa sebagai parameter URL. ACTION_SEND sebelumnya
+                    # dapat membuka WhatsApp tanpa EXTRA_TEXT pada sebagian
+                    # implementasi intent/perangkat.
                     for package_name in ("com.whatsapp", "com.whatsapp.w4b"):
                         try:
-                            intent = Intent(Intent.ACTION_SEND)
-                            intent.setType("text/plain")
+                            intent = Intent(Intent.ACTION_VIEW)
+                            intent.setData(uri)
                             intent.setPackage(package_name)
-                            intent.putExtra(Intent.EXTRA_TEXT, message)
                             activity.startActivity(intent)
                             launched = True
                             break
                         except Exception:
                             continue
 
+                    # Bila deep link tidak dapat dibuka secara eksplisit,
+                    # serahkan URL ke Android untuk memilih aplikasi/browser.
                     if not launched:
                         intent = Intent(Intent.ACTION_VIEW)
-                        intent.setData(Uri.parse(wa_url))
+                        intent.setData(uri)
                         activity.startActivity(intent)
                 else:
-                    webbrowser.open(wa_url)
+                    opened = webbrowser.open(wa_url)
+                    if not opened:
+                        raise RuntimeError("Browser tidak dapat membuka tautan WhatsApp")
 
                 modal.dismiss(animation=False)
 
@@ -2314,8 +2332,8 @@ class MaxdisRoot(BoxLayout):
                 print("SO CUP WhatsApp:", exc)
                 self.alert(
                     "Tidak dapat membuka WhatsApp",
-                    "Pastikan WhatsApp terpasang atau browser tersedia. "
-                    "Pesan laporan tetap dapat disalin dari preview.",
+                    "Tautan WhatsApp gagal dibuka. Isi laporan tetap tersedia "
+                    "pada preview untuk disalin secara manual.",
                 )
 
         share_button.bind(on_release=share_report)
